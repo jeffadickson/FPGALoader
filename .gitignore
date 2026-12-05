@@ -3,6 +3,7 @@
 .vs/
 TestResults/
 strictdoc-output/
+StrykerOutput/
 *.user
 *.suo
 *.log

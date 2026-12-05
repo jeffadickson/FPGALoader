@@ -23,5 +23,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/FpgaLoader.Core.Tests/FpgaLoader.Core.Tests.csproj" />
     <Project Path="tests/FpgaLoader.Host.Tests/FpgaLoader.Host.Tests.csproj" />
+    <Project Path="tests/FpgaLoader.PropertyTests/FpgaLoader.PropertyTests.csproj" />
   </Folder>
 </Solution>
