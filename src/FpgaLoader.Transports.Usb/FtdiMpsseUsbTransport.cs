@@ -194,7 +194,13 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
     }
 
     /// <summary>Resets FTDI interface and enables MPSSE mode (AN_108).</summary>
-    public async ValueTask<CommandResult<Unit>> InitializeAsync(uint clockHz, CancellationToken cancellationToken)
+    public async ValueTask<CommandResult<Unit>> InitializeAsync(
+        uint clockHz,
+        CancellationToken cancellationToken,
+        byte lowValue = 0x08,
+        byte lowDirection = 0x0B,
+        byte? highValue = null,
+        byte? highDirection = null)
     {
         // Reset SIO, purge RX/TX, set latency timer to 1ms, enable MPSSE bitmode (0x02)
         var r1 = await usb.ControlTransferAsync(0x40, 0x00, 0x0000, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
@@ -205,7 +211,9 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
         if (r3.IsFailure) return CommandResult<Unit>.Fail(r3.Error!);
 
         var (div, _) = FtdiMpsseCodec.ComputeDivisor(clockHz);
-        byte[] init = FtdiMpsseCodec.BuildInitSequence(div, divideBy5: false);
+        byte[] init = FtdiMpsseCodec.BuildInitSequence(div, divideBy5: false, lowValue, lowDirection);
+        if (highValue.HasValue && highDirection.HasValue)
+            init = [.. init, 0x82, highValue.Value, highDirection.Value];
         var wr = await usb.BulkWriteAsync(epOut, init, 2000, cancellationToken).ConfigureAwait(false);
         return wr.IsFailure ? CommandResult<Unit>.Fail(wr.Error!) : CommandResult<Unit>.Ok(Unit.Value);
     }

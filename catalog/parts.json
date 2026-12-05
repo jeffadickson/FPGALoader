@@ -1,25 +1,6474 @@
 [
-  { "id": "gw2a-18c", "displayName": "Gowin GW2A-LV18 (Arora)", "family": "gowin", "idCode": "0x0000081B", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "ExternalSpiFlash", "InternalFlash", "UserFlash", "ReadRegister", "Reset"], "defaultBridgeName": null, "qualification": "Simulated" },
-  { "id": "gw1n-9", "displayName": "Gowin GW1NR-9 (LittleBee)", "family": "gowin", "idCode": "0x1100481B", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "ExternalSpiFlash", "InternalFlash", "UserFlash", "ReadRegister", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "gw5a-25", "displayName": "Gowin GW5A-LV25 (Arora V)", "family": "gowin", "idCode": "0x0001281B", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "ExternalSpiFlash", "InternalFlash", "ReadRegister", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "xc7a35t", "displayName": "AMD/Xilinx Artix-7 XC7A35T", "family": "xilinx-7", "idCode": "0x0362D093", "idCodeMask": "0x0FFFFFFF", "irWidth": 6, "capabilities": ["SramLoad", "ExternalSpiFlash", "BpiFlash", "ReadDna", "ReadRegister", "OtpFuse", "Reset"], "defaultBridgeName": "spiOverJtag_xc7a35t.bit.gz", "qualification": "Simulated" },
-  { "id": "xc7a100t", "displayName": "AMD/Xilinx Artix-7 XC7A100T", "family": "xilinx-7", "idCode": "0x03631093", "idCodeMask": "0x0FFFFFFF", "irWidth": 6, "capabilities": ["SramLoad", "ExternalSpiFlash", "BpiFlash", "ReadDna", "ReadRegister", "OtpFuse", "Reset"], "defaultBridgeName": "spiOverJtag_xc7a100t.bit.gz", "qualification": "Simulated" },
-  { "id": "xck26", "displayName": "AMD/Xilinx Zynq UltraScale+ XCK26 (Kria)", "family": "xilinx-usp", "idCode": "0x04724093", "idCodeMask": "0x0FFFFFFF", "irWidth": 12, "capabilities": ["SramLoad", "ReadDna", "ReadRegister", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "xc6slx9", "displayName": "AMD/Xilinx Spartan-6 XC6SLX9", "family": "xilinx-6", "idCode": "0x04001093", "idCodeMask": "0x0FFFFFFF", "irWidth": 6, "capabilities": ["SramLoad", "ExternalSpiFlash", "ReadDna", "ReadRegister", "Reset"], "defaultBridgeName": "spiOverJtag_xc6slx9.bit.gz", "qualification": "Experimental" },
-  { "id": "xc2c64a", "displayName": "AMD/Xilinx CoolRunner-II XC2C64A", "family": "xilinx-cpld", "idCode": "0x06E58093", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["InternalFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "xc9572xl", "displayName": "AMD/Xilinx XC9572XL CPLD", "family": "xilinx-cpld", "idCode": "0x09604093", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["InternalFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "xcf04s", "displayName": "AMD/Xilinx Platform Flash XCF04S", "family": "xilinx-xcf", "idCode": "0x05046093", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["InternalFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "lfe5u-85f", "displayName": "Lattice ECP5 LFE5U-85F", "family": "lattice-ecp5", "idCode": "0x41113043", "idCodeMask": "0xFFFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "ExternalSpiFlash", "ReadRegister", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "ice40up5k", "displayName": "Lattice iCE40UP5K", "family": "lattice-ice40", "idCode": "0x00000000", "idCodeMask": "0x00000000", "irWidth": 8, "capabilities": ["DirectSpiFlash", "SramLoad", "OtpFuse", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "lcmxo2-7000he", "displayName": "Lattice MachXO2-7000HE", "family": "lattice-machxo", "idCode": "0x012BD043", "idCodeMask": "0xFFFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "InternalFlash", "UserFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "lfcpnx-100", "displayName": "Lattice CertusPro-NX LFCPNX-100", "family": "lattice-nexus", "idCode": "0x010F4043", "idCodeMask": "0xFFFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "ExternalSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "ep4ce22", "displayName": "Intel/Altera Cyclone IV EP4CE22", "family": "altera", "idCode": "0x020F30DD", "idCodeMask": "0xFFFFFFFF", "irWidth": 10, "capabilities": ["SramLoad", "ExternalSpiFlash", "Reset"], "defaultBridgeName": "sfl_ep4ce22.rbf.gz", "qualification": "Experimental" },
-  { "id": "5cseba6", "displayName": "Intel/Altera Cyclone V 5CSEBA6", "family": "altera", "idCode": "0x02D020DD", "idCodeMask": "0xFFFFFFFF", "irWidth": 10, "capabilities": ["SramLoad", "ExternalSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "10m50da", "displayName": "Intel/Altera MAX 10 10M50DA", "family": "altera-max10", "idCode": "0x031050DD", "idCodeMask": "0xFFFFFFFF", "irWidth": 10, "capabilities": ["SramLoad", "InternalFlash", "UserFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "agfb014", "displayName": "Intel/Altera Agilex 7 AGFB014", "family": "altera-agilex", "idCode": "0x0341A0DD", "idCodeMask": "0xFFFFFFFF", "irWidth": 10, "capabilities": ["SramLoad", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "t20", "displayName": "Efinix Trion T20", "family": "efinix", "idCode": "0x00220A79", "idCodeMask": "0x0FFFFFFF", "irWidth": 4, "capabilities": ["SramLoad", "DirectSpiFlash", "ExternalSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "ti60", "displayName": "Efinix Titanium Ti60", "family": "efinix", "idCode": "0x00620A79", "idCodeMask": "0x0FFFFFFF", "irWidth": 5, "capabilities": ["SramLoad", "DirectSpiFlash", "ExternalSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "eg4s20", "displayName": "Anlogic EG4S20", "family": "anlogic", "idCode": "0x00200C35", "idCodeMask": "0x0FFFFFFF", "irWidth": 8, "capabilities": ["SramLoad", "ExternalSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "ccgm1a1", "displayName": "Cologne Chip GateMate CCGM1A1", "family": "cologne-chip", "idCode": "0x20000913", "idCodeMask": "0xFFFFFFFF", "irWidth": 4, "capabilities": ["SramLoad", "DirectSpiFlash", "ExternalSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" },
-  { "id": "eos-s3", "displayName": "QuickLogic EOS-S3", "family": "quicklogic", "idCode": "0x00000000", "idCodeMask": "0x00000000", "irWidth": 4, "capabilities": ["Dfu", "DirectSpiFlash", "Reset"], "defaultBridgeName": null, "qualification": "Experimental" }
+  {
+    "id": "10m02s",
+    "displayName": "altera MAX 10 10M02S",
+    "family": "altera-max10",
+    "idCode": "0x031810DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M02S"
+  },
+  {
+    "id": "10m08s",
+    "displayName": "altera MAX 10 10M08S",
+    "family": "altera-max10",
+    "idCode": "0x031820DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M08S"
+  },
+  {
+    "id": "10m16d",
+    "displayName": "altera MAX 10 10M16D",
+    "family": "altera-max10",
+    "idCode": "0x031030DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M16D"
+  },
+  {
+    "id": "10m16s",
+    "displayName": "altera MAX 10 10M16S",
+    "family": "altera-max10",
+    "idCode": "0x031830DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M16S"
+  },
+  {
+    "id": "10m25s",
+    "displayName": "altera MAX 10 10M25S",
+    "family": "altera-max10",
+    "idCode": "0x031840DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M25S"
+  },
+  {
+    "id": "10m40s",
+    "displayName": "altera MAX 10 10M40S",
+    "family": "altera-max10",
+    "idCode": "0x0318D0DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M40S"
+  },
+  {
+    "id": "10m50da",
+    "displayName": "altera MAX 10 10M50D",
+    "family": "altera-max10",
+    "idCode": "0x031050DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M50D"
+  },
+  {
+    "id": "10m50s",
+    "displayName": "altera MAX 10 10M50S",
+    "family": "altera-max10",
+    "idCode": "0x031850DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "10M50S"
+  },
+  {
+    "id": "5ce-a2",
+    "displayName": "altera cyclone V 5CE*A2",
+    "family": "altera",
+    "idCode": "0x02B150DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CE*A2"
+  },
+  {
+    "id": "5ce-a4",
+    "displayName": "altera cyclone V 5CE*A4",
+    "family": "altera",
+    "idCode": "0x02B050DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CE*A4"
+  },
+  {
+    "id": "5ce-a5",
+    "displayName": "altera cyclone V 5CE*A5",
+    "family": "altera",
+    "idCode": "0x02B220DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CE*A5"
+  },
+  {
+    "id": "5ce-a7",
+    "displayName": "altera cyclone V 5CE*A7",
+    "family": "altera",
+    "idCode": "0x02B130DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CE*A7"
+  },
+  {
+    "id": "5ce-a9",
+    "displayName": "altera cyclone V 5CE*A9",
+    "family": "altera",
+    "idCode": "0x02B140DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CE*A9"
+  },
+  {
+    "id": "5cgt-5-5cgx-5",
+    "displayName": "altera cyclone V 5CGT*5/5CGX*5",
+    "family": "altera",
+    "idCode": "0x02B020DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CGT*5/5CGX*5"
+  },
+  {
+    "id": "5cgt-7-5cgx-7",
+    "displayName": "altera cyclone V 5CGT*7/5CGX*7",
+    "family": "altera",
+    "idCode": "0x02B030DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CGT*7/5CGX*7"
+  },
+  {
+    "id": "5cgt-9-5cgx-9",
+    "displayName": "altera cyclone V 5CGT*9/5CGX*9",
+    "family": "altera",
+    "idCode": "0x02B040DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CGT*9/5CGX*9"
+  },
+  {
+    "id": "5cgx-3",
+    "displayName": "altera cyclone V 5CGX*3",
+    "family": "altera",
+    "idCode": "0x02B010DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CGX*3"
+  },
+  {
+    "id": "5cgx-4",
+    "displayName": "altera cyclone V 5CGX*4",
+    "family": "altera",
+    "idCode": "0x02B120DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CGX*4"
+  },
+  {
+    "id": "5cse-a2-5csx-2",
+    "displayName": "altera cyclone V Soc 5CSE*A2/5CSX*2",
+    "family": "altera",
+    "idCode": "0x02D110DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CSE*A2/5CSX*2"
+  },
+  {
+    "id": "5cse-a4-5csx-4",
+    "displayName": "altera cyclone V Soc 5CSE*A4/5CSX*4",
+    "family": "altera",
+    "idCode": "0x02D010DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CSE*A4/5CSX*4"
+  },
+  {
+    "id": "5cse-a5-5cst-5-5csx-5",
+    "displayName": "altera cyclone V Soc 5CSE*A5/5CST*5/5CSX*5",
+    "family": "altera",
+    "idCode": "0x02D120DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CSE*A5/5CST*5/5CSX*5"
+  },
+  {
+    "id": "5cseba6",
+    "displayName": "altera cyclone V Soc 5CSE*A6/5CSX*6",
+    "family": "altera",
+    "idCode": "0x02D020DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5CSE*A6/5CSX*6"
+  },
+  {
+    "id": "5sgsd5",
+    "displayName": "altera stratix V GS 5SGSD5",
+    "family": "altera",
+    "idCode": "0x029070DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "5SGSD5"
+  },
+  {
+    "id": "a3cy100",
+    "displayName": "altera agilex 3 A3CY100",
+    "family": "altera-agilex",
+    "idCode": "0x4361B0DD",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "A3CY100"
+  },
+  {
+    "id": "a3cz135",
+    "displayName": "altera agilex 3 A3CZ135",
+    "family": "altera-agilex",
+    "idCode": "0x436DB0DD",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "A3CZ135"
+  },
+  {
+    "id": "a5ec008b",
+    "displayName": "altera agilex 5 A5EC008B",
+    "family": "altera-agilex",
+    "idCode": "0x4369C0DD",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "A5EC008B"
+  },
+  {
+    "id": "agfb014",
+    "displayName": "Intel/Altera Agilex 7 AGFB014",
+    "family": "altera-agilex",
+    "idCode": "0x0341A0DD",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "agfb014"
+  },
+  {
+    "id": "ccgm1a1",
+    "displayName": "colognechip GateMate Series GM1Ax",
+    "family": "cologne-chip",
+    "idCode": "0x20000001",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "colognechip",
+    "model": "GM1Ax"
+  },
+  {
+    "id": "ef2m45",
+    "displayName": "anlogic elf2 EF2M45",
+    "family": "anlogic",
+    "idCode": "0x00004C37",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "anlogic",
+    "model": "EF2M45"
+  },
+  {
+    "id": "eg4d20eg176",
+    "displayName": "anlogic eagle d20 EG4D20EG176",
+    "family": "anlogic",
+    "idCode": "0x04014C35",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "anlogic",
+    "model": "EG4D20EG176"
+  },
+  {
+    "id": "eg4s20",
+    "displayName": "Anlogic EG4S20",
+    "family": "anlogic",
+    "idCode": "0x00200C35",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "anlogic",
+    "model": "eg4s20"
+  },
+  {
+    "id": "eg4s20bg256",
+    "displayName": "anlogic eagle s20 EG4S20BG256",
+    "family": "anlogic",
+    "idCode": "0x0A014C35",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "anlogic",
+    "model": "EG4S20BG256"
+  },
+  {
+    "id": "eos-s3",
+    "displayName": "QuickLogic EOS-S3",
+    "family": "quicklogic",
+    "idCode": "0x00000000",
+    "idCodeMask": "0x00000000",
+    "irWidth": 4,
+    "capabilities": [
+      "Dfu",
+      "DirectSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "quicklogic",
+    "model": "eos-s3"
+  },
+  {
+    "id": "ep2c15",
+    "displayName": "altera cyclone II EP2C15",
+    "family": "altera",
+    "idCode": "0x020B30DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C15"
+  },
+  {
+    "id": "ep2c20",
+    "displayName": "altera cyclone II EP2C20",
+    "family": "altera",
+    "idCode": "0x020B30DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C20"
+  },
+  {
+    "id": "ep2c35",
+    "displayName": "altera cyclone II EP2C35",
+    "family": "altera",
+    "idCode": "0x020B40DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C35"
+  },
+  {
+    "id": "ep2c5",
+    "displayName": "altera cyclone II EP2C5",
+    "family": "altera",
+    "idCode": "0x020B10DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C5"
+  },
+  {
+    "id": "ep2c50",
+    "displayName": "altera cyclone II EP2C50",
+    "family": "altera",
+    "idCode": "0x020B50DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C50"
+  },
+  {
+    "id": "ep2c70",
+    "displayName": "altera cyclone II EP2C70",
+    "family": "altera",
+    "idCode": "0x020B60DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C70"
+  },
+  {
+    "id": "ep2c8",
+    "displayName": "altera cyclone II EP2C8",
+    "family": "altera",
+    "idCode": "0x020B20DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP2C8"
+  },
+  {
+    "id": "ep3c120-ep4ce115-10cl120",
+    "displayName": "altera cyclone III/IV/10 LP EP3C120/EP4CE115/10CL120",
+    "family": "altera",
+    "idCode": "0x020F70DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C120/EP4CE115/10CL120"
+  },
+  {
+    "id": "ep3c16-ep4ce15-10cl016",
+    "displayName": "altera cyclone III/IV/10 LP EP3C16/EP4CE15/10CL016",
+    "family": "altera",
+    "idCode": "0x020F20DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C16/EP4CE15/10CL016"
+  },
+  {
+    "id": "ep3c40-ep4ce30-ep4c40-10cl025",
+    "displayName": "altera cyclone III/IV/10 LP EP3C40/EP4CE30/EP4C40/10CL025",
+    "family": "altera",
+    "idCode": "0x020F40DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C40/EP4CE30/EP4C40/10CL025"
+  },
+  {
+    "id": "ep3c5-ep3c10-ep4ce6-ep4ce10",
+    "displayName": "altera cyclone III/IV/10 LP EP3C5/EP3C10/EP4CE6/EP4CE10",
+    "family": "altera",
+    "idCode": "0x020F10DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C5/EP3C10/EP4CE6/EP4CE10"
+  },
+  {
+    "id": "ep3c55-ep4ce55-10cl055",
+    "displayName": "altera cyclone III/IV/10 LP EP3C55/EP4CE55/10CL055",
+    "family": "altera",
+    "idCode": "0x020F50DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C55/EP4CE55/10CL055"
+  },
+  {
+    "id": "ep3c80-ep4ce75-10cl080",
+    "displayName": "altera cyclone III/IV/10 LP EP3C80/EP4CE75/10CL080",
+    "family": "altera",
+    "idCode": "0x020F60DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C80/EP4CE75/10CL080"
+  },
+  {
+    "id": "ep4ce22",
+    "displayName": "altera cyclone III/IV/10 LP EP3C25/EP4CE22/10CL025",
+    "family": "altera",
+    "idCode": "0x020F30DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP3C25/EP4CE22/10CL025"
+  },
+  {
+    "id": "ep4cgx150",
+    "displayName": "altera cyclone IV GX EP4CGX150",
+    "family": "altera",
+    "idCode": "0x028040DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EP4CGX150"
+  },
+  {
+    "id": "epm2210",
+    "displayName": "altera max II EPM2210",
+    "family": "altera",
+    "idCode": "0x020A40DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EPM2210"
+  },
+  {
+    "id": "epm240t100c5n",
+    "displayName": "altera max II EPM240T100C5N",
+    "family": "altera",
+    "idCode": "0x020A10DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "EPM240T100C5N"
+  },
+  {
+    "id": "gt1150",
+    "displayName": "altera arria 10 GT1150",
+    "family": "altera",
+    "idCode": "0x02E060DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GT1150"
+  },
+  {
+    "id": "gt900",
+    "displayName": "altera arria 10 GT900",
+    "family": "altera",
+    "idCode": "0x02E260DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GT900"
+  },
+  {
+    "id": "gw1n-1",
+    "displayName": "Gowin GW1N GW1N-1",
+    "family": "gowin",
+    "idCode": "0x0900281B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1N-1"
+  },
+  {
+    "id": "gw1n-2",
+    "displayName": "Gowin GW1N GW1N-2",
+    "family": "gowin",
+    "idCode": "0x0120681B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1N-2"
+  },
+  {
+    "id": "gw1n-4",
+    "displayName": "Gowin GW1N GW1N-4",
+    "family": "gowin",
+    "idCode": "0x0100381B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1N-4"
+  },
+  {
+    "id": "gw1n-9",
+    "displayName": "Gowin GW1N GW1NR-9",
+    "family": "gowin",
+    "idCode": "0x0100581B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1NR-9"
+  },
+  {
+    "id": "gw1n-r--9c",
+    "displayName": "Gowin GW1N GW1N(R)-9C",
+    "family": "gowin",
+    "idCode": "0x0100481B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1N(R)-9C"
+  },
+  {
+    "id": "gw1ns-2c",
+    "displayName": "Gowin GW1NS GW1NS-2C",
+    "family": "gowin",
+    "idCode": "0x0300181B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1NS-2C"
+  },
+  {
+    "id": "gw1nsr-4c",
+    "displayName": "Gowin GW1NSR GW1NSR-4C",
+    "family": "gowin",
+    "idCode": "0x0100981B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1NSR-4C"
+  },
+  {
+    "id": "gw1nz-1",
+    "displayName": "Gowin GW1NZ GW1NZ-1",
+    "family": "gowin",
+    "idCode": "0x0100681B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW1NZ-1"
+  },
+  {
+    "id": "gw2a-18c",
+    "displayName": "Gowin GW2A GW2A(R)-18(C)",
+    "family": "gowin",
+    "idCode": "0x0000081B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Simulated",
+    "manufacturer": "Gowin",
+    "model": "GW2A(R)-18(C)"
+  },
+  {
+    "id": "gw2a-55",
+    "displayName": "Gowin GW2A GW2A-55",
+    "family": "gowin",
+    "idCode": "0x0000281B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW2A-55"
+  },
+  {
+    "id": "gw5a-25",
+    "displayName": "Gowin GW5A GW5A-25",
+    "family": "gowin",
+    "idCode": "0x0001281B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW5A-25"
+  },
+  {
+    "id": "gw5ast-138",
+    "displayName": "Gowin GW5AST GW5AST-138",
+    "family": "gowin",
+    "idCode": "0x0001081B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW5AST-138"
+  },
+  {
+    "id": "gw5at-138",
+    "displayName": "Gowin GW5AT GW5AT-138",
+    "family": "gowin",
+    "idCode": "0x0001181B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW5AT-138"
+  },
+  {
+    "id": "gw5at-15",
+    "displayName": "Gowin GW5AT GW5AT-15",
+    "family": "gowin",
+    "idCode": "0x0001681B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW5AT-15"
+  },
+  {
+    "id": "gw5at-60",
+    "displayName": "Gowin GW5AT GW5AT-60",
+    "family": "gowin",
+    "idCode": "0x0001481B",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "InternalFlash",
+      "UserFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "Gowin",
+    "model": "GW5AT-60"
+  },
+  {
+    "id": "gx1150",
+    "displayName": "altera arria 10 GX1150",
+    "family": "altera",
+    "idCode": "0x02E660DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX1150"
+  },
+  {
+    "id": "gx160",
+    "displayName": "altera arria 10 GX160",
+    "family": "altera",
+    "idCode": "0x02EE20DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX160"
+  },
+  {
+    "id": "gx220",
+    "displayName": "altera arria 10 GX220",
+    "family": "altera",
+    "idCode": "0x02E220DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX220"
+  },
+  {
+    "id": "gx270",
+    "displayName": "altera arria 10 GX270",
+    "family": "altera",
+    "idCode": "0x02EE30DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX270"
+  },
+  {
+    "id": "gx320",
+    "displayName": "altera arria 10 GX320",
+    "family": "altera",
+    "idCode": "0x02E230DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX320"
+  },
+  {
+    "id": "gx480",
+    "displayName": "altera arria 10 GX480",
+    "family": "altera",
+    "idCode": "0x02E240DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX480"
+  },
+  {
+    "id": "gx570",
+    "displayName": "altera arria 10 GX570",
+    "family": "altera",
+    "idCode": "0x02EE50DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX570"
+  },
+  {
+    "id": "gx660",
+    "displayName": "altera arria 10 GX660",
+    "family": "altera",
+    "idCode": "0x02E250DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX660"
+  },
+  {
+    "id": "gx900",
+    "displayName": "altera arria 10 GX900",
+    "family": "altera",
+    "idCode": "0x02EE60DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "GX900"
+  },
+  {
+    "id": "ice40up5k",
+    "displayName": "Lattice iCE40UP5K",
+    "family": "lattice-ice40",
+    "idCode": "0x00000000",
+    "idCodeMask": "0x00000000",
+    "irWidth": 8,
+    "capabilities": [
+      "DirectSpiFlash",
+      "SramLoad",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "ice40up5k"
+  },
+  {
+    "id": "lcmxo2-1200hc-lcmxo2-640uhc",
+    "displayName": "lattice MachXO2 LCMXO2-1200HC/LCMXO2-640UHC",
+    "family": "lattice-machxo",
+    "idCode": "0x012BA043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-1200HC/LCMXO2-640UHC"
+  },
+  {
+    "id": "lcmxo2-1200ze",
+    "displayName": "lattice MachXO2 LCMXO2-1200ZE",
+    "family": "lattice-machxo",
+    "idCode": "0x012B2043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-1200ZE"
+  },
+  {
+    "id": "lcmxo2-2000hc-lcmxo2-1200uhc",
+    "displayName": "lattice MachXO2 LCMXO2-2000HC/LCMXO2-1200UHC",
+    "family": "lattice-machxo",
+    "idCode": "0x012BB043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-2000HC/LCMXO2-1200UHC"
+  },
+  {
+    "id": "lcmxo2-2000ze-lcmxo2-2000he",
+    "displayName": "lattice MachXO2 LCMXO2-2000ZE/LCMXO2-2000HE",
+    "family": "lattice-machxo",
+    "idCode": "0x012B3043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-2000ZE/LCMXO2-2000HE"
+  },
+  {
+    "id": "lcmxo2-256hc",
+    "displayName": "lattice MachXO2 LCMXO2-256HC",
+    "family": "lattice-machxo",
+    "idCode": "0x012B8043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-256HC"
+  },
+  {
+    "id": "lcmxo2-256ze",
+    "displayName": "lattice MachXO2 LCMXO2-256ZE",
+    "family": "lattice-machxo",
+    "idCode": "0x012B0043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-256ZE"
+  },
+  {
+    "id": "lcmxo2-4000hc-lcmxo2-2000uhc",
+    "displayName": "lattice MachXO2 LCMXO2-4000HC/LCMXO2-2000UHC",
+    "family": "lattice-machxo",
+    "idCode": "0x012BC043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-4000HC/LCMXO2-2000UHC"
+  },
+  {
+    "id": "lcmxo2-4000ze-lcmxo2-4000he-lcmxo2-2000uhe",
+    "displayName": "lattice MachXO2 LCMXO2-4000ZE/LCMXO2-4000HE/LCMXO2-2000UHE",
+    "family": "lattice-machxo",
+    "idCode": "0x012B4043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-4000ZE/LCMXO2-4000HE/LCMXO2-2000UHE"
+  },
+  {
+    "id": "lcmxo2-640hc",
+    "displayName": "lattice MachXO2 LCMXO2-640HC",
+    "family": "lattice-machxo",
+    "idCode": "0x012B9043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-640HC"
+  },
+  {
+    "id": "lcmxo2-640ze",
+    "displayName": "lattice MachXO2 LCMXO2-640ZE",
+    "family": "lattice-machxo",
+    "idCode": "0x012B1043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-640ZE"
+  },
+  {
+    "id": "lcmxo2-7000he",
+    "displayName": "lattice MachXO2 LCMXO2-7000HC/LCMXO2-4000UHC",
+    "family": "lattice-machxo",
+    "idCode": "0x012BD043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-7000HC/LCMXO2-4000UHC"
+  },
+  {
+    "id": "lcmxo2-7000ze-lcmxo2-7000he",
+    "displayName": "lattice MachXO2 LCMXO2-7000ZE/LCMXO2-7000HE",
+    "family": "lattice-machxo",
+    "idCode": "0x012B5043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO2-7000ZE/LCMXO2-7000HE"
+  },
+  {
+    "id": "lcmxo3d-4300hc-lcmxo3d-4300zc",
+    "displayName": "lattice MachXO3D LCMXO3D-4300HC/LCMXO3D-4300ZC",
+    "family": "lattice-machxo",
+    "idCode": "0x012E2043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3D-4300HC/LCMXO3D-4300ZC"
+  },
+  {
+    "id": "lcmxo3d-9400hc-lcmxo3d-9400zc",
+    "displayName": "lattice MachXO3D LCMXO3D-9400HC/LCMXO3D-9400ZC",
+    "family": "lattice-machxo",
+    "idCode": "0x212E3043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3D-9400HC/LCMXO3D-9400ZC"
+  },
+  {
+    "id": "lcmxo3d-9400he",
+    "displayName": "lattice MachXO3D LCMXO3D-9400HE",
+    "family": "lattice-machxo",
+    "idCode": "0x212E1043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3D-9400HE"
+  },
+  {
+    "id": "lcmxo3l-1300c",
+    "displayName": "lattice MachXO3L LCMXO3L-1300C",
+    "family": "lattice-machxo",
+    "idCode": "0xC12BB043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-1300C"
+  },
+  {
+    "id": "lcmxo3l-1300e-csfbga256",
+    "displayName": "lattice MachXO3L LCMXO3L-1300E-CSFBGA256",
+    "family": "lattice-machxo",
+    "idCode": "0xC12B3043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-1300E-CSFBGA256"
+  },
+  {
+    "id": "lcmxo3l-1300e-wlcsp36-csfbga121",
+    "displayName": "lattice MachXO3L LCMXO3L-1300E-WLCSP36/CSFBGA121",
+    "family": "lattice-machxo",
+    "idCode": "0x412B2043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-1300E-WLCSP36/CSFBGA121"
+  },
+  {
+    "id": "lcmxo3l-2100c-cabga256",
+    "displayName": "lattice MachXO3L LCMXO3L-2100C-CABGA256",
+    "family": "lattice-machxo",
+    "idCode": "0x412BB043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-2100C-CABGA256"
+  },
+  {
+    "id": "lcmxo3l-2100c-cabga324",
+    "displayName": "lattice MachXO3L LCMXO3L-2100C-CABGA324",
+    "family": "lattice-machxo",
+    "idCode": "0xC12BC043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-2100C-CABGA324"
+  },
+  {
+    "id": "lcmxo3l-2100e-csfbga324",
+    "displayName": "lattice MachXO3L LCMXO3L-2100E-CSFBGA324",
+    "family": "lattice-machxo",
+    "idCode": "0xC12B4043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-2100E-CSFBGA324"
+  },
+  {
+    "id": "lcmxo3l-2100e-wlcsp49-csfbga121-csfbga256",
+    "displayName": "lattice MachXO3L LCMXO3L-2100E-WLCSP49/CSFBGA121/CSFBGA256",
+    "family": "lattice-machxo",
+    "idCode": "0x412B3043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-2100E-WLCSP49/CSFBGA121/CSFBGA256"
+  },
+  {
+    "id": "lcmxo3l-4300c-cabga256-cabga324",
+    "displayName": "lattice MachXO3L LCMXO3L-4300C-CABGA256/CABGA324",
+    "family": "lattice-machxo",
+    "idCode": "0x412BC043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-4300C-CABGA256/CABGA324"
+  },
+  {
+    "id": "lcmxo3l-4300c-cabga400",
+    "displayName": "lattice MachXO3L LCMXO3L-4300C-CABGA400",
+    "family": "lattice-machxo",
+    "idCode": "0xC12BD043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-4300C-CABGA400"
+  },
+  {
+    "id": "lcmxo3l-4300e",
+    "displayName": "lattice MachXO3L LCMXO3L-4300E",
+    "family": "lattice-machxo",
+    "idCode": "0x412B4043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-4300E"
+  },
+  {
+    "id": "lcmxo3l-640e",
+    "displayName": "lattice MachXO3L LCMXO3L-640E",
+    "family": "lattice-machxo",
+    "idCode": "0xC12B2043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-640E"
+  },
+  {
+    "id": "lcmxo3l-6900c",
+    "displayName": "lattice MachXO3L LCMXO3L-6900C",
+    "family": "lattice-machxo",
+    "idCode": "0x412BD043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-6900C"
+  },
+  {
+    "id": "lcmxo3l-6900e",
+    "displayName": "lattice MachXO3L LCMXO3L-6900E",
+    "family": "lattice-machxo",
+    "idCode": "0x412B5043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-6900E"
+  },
+  {
+    "id": "lcmxo3l-9400c",
+    "displayName": "lattice MachXO3L LCMXO3L-9400C",
+    "family": "lattice-machxo",
+    "idCode": "0x412BE043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-9400C"
+  },
+  {
+    "id": "lcmxo3l-9400e",
+    "displayName": "lattice MachXO3L LCMXO3L-9400E",
+    "family": "lattice-machxo",
+    "idCode": "0x412B6043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3L-9400E"
+  },
+  {
+    "id": "lcmxo3lf-1300c",
+    "displayName": "lattice MachXO3LF LCMXO3LF-1300C",
+    "family": "lattice-machxo",
+    "idCode": "0xE12BB043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-1300C"
+  },
+  {
+    "id": "lcmxo3lf-1300e-csfbga256",
+    "displayName": "lattice MachXO3LF LCMXO3LF-1300E-CSFBGA256",
+    "family": "lattice-machxo",
+    "idCode": "0xE12B3043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-1300E-CSFBGA256"
+  },
+  {
+    "id": "lcmxo3lf-1300e-wlcsp36-csfbga121",
+    "displayName": "lattice MachXO3LF LCMXO3LF-1300E-WLCSP36/CSFBGA121",
+    "family": "lattice-machxo",
+    "idCode": "0x612B2043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-1300E-WLCSP36/CSFBGA121"
+  },
+  {
+    "id": "lcmxo3lf-2100c-cabga256",
+    "displayName": "lattice MachXO3LF LCMXO3LF-2100C-CABGA256",
+    "family": "lattice-machxo",
+    "idCode": "0x612BB043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-2100C-CABGA256"
+  },
+  {
+    "id": "lcmxo3lf-2100c-cabga324",
+    "displayName": "lattice MachXO3LF LCMXO3LF-2100C-CABGA324",
+    "family": "lattice-machxo",
+    "idCode": "0xE12BC043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-2100C-CABGA324"
+  },
+  {
+    "id": "lcmxo3lf-2100e-csfbga324",
+    "displayName": "lattice MachXO3LF LCMXO3LF-2100E-CSFBGA324",
+    "family": "lattice-machxo",
+    "idCode": "0xE12B4043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-2100E-CSFBGA324"
+  },
+  {
+    "id": "lcmxo3lf-2100e-wlcsp49-csfbga121-csfbga256",
+    "displayName": "lattice MachXO3LF LCMXO3LF-2100E-WLCSP49/CSFBGA121/CSFBGA256",
+    "family": "lattice-machxo",
+    "idCode": "0x612B3043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-2100E-WLCSP49/CSFBGA121/CSFBGA256"
+  },
+  {
+    "id": "lcmxo3lf-4300c-cabga256-cabga324",
+    "displayName": "lattice MachXO3LF LCMXO3LF-4300C-CABGA256/CABGA324",
+    "family": "lattice-machxo",
+    "idCode": "0x612BC043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-4300C-CABGA256/CABGA324"
+  },
+  {
+    "id": "lcmxo3lf-4300c-cabga400",
+    "displayName": "lattice MachXO3LF LCMXO3LF-4300C-CABGA400",
+    "family": "lattice-machxo",
+    "idCode": "0xE12BD043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-4300C-CABGA400"
+  },
+  {
+    "id": "lcmxo3lf-4300e",
+    "displayName": "lattice MachXO3LF LCMXO3LF-4300E",
+    "family": "lattice-machxo",
+    "idCode": "0x612B4043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-4300E"
+  },
+  {
+    "id": "lcmxo3lf-640e",
+    "displayName": "lattice MachXO3LF LCMXO3LF-640E",
+    "family": "lattice-machxo",
+    "idCode": "0xE12B2043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-640E"
+  },
+  {
+    "id": "lcmxo3lf-6900c",
+    "displayName": "lattice MachXO3LF LCMXO3LF-6900C",
+    "family": "lattice-machxo",
+    "idCode": "0x612BD043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-6900C"
+  },
+  {
+    "id": "lcmxo3lf-6900e",
+    "displayName": "lattice MachXO3LF LCMXO3LF-6900E",
+    "family": "lattice-machxo",
+    "idCode": "0x612B5043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-6900E"
+  },
+  {
+    "id": "lcmxo3lf-9400c",
+    "displayName": "lattice MachXO3LF LCMXO3LF-9400C",
+    "family": "lattice-machxo",
+    "idCode": "0x612BE043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-9400C"
+  },
+  {
+    "id": "lcmxo3lf-9400e",
+    "displayName": "lattice MachXO3LF LCMXO3LF-9400E",
+    "family": "lattice-machxo",
+    "idCode": "0x612B6043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "InternalFlash",
+      "UserFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LCMXO3LF-9400E"
+  },
+  {
+    "id": "lfcpnx-100",
+    "displayName": "lattice CertusProNX LFCPNX-100",
+    "family": "lattice-nexus",
+    "idCode": "0x010F4043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFCPNX-100"
+  },
+  {
+    "id": "lfd2nx-17",
+    "displayName": "lattice CertusNX LFD2NX-17",
+    "family": "lattice-nexus",
+    "idCode": "0x310F0043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFD2NX-17"
+  },
+  {
+    "id": "lfd2nx-40",
+    "displayName": "lattice CertusNX LFD2NX-40",
+    "family": "lattice-nexus",
+    "idCode": "0x310F1043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFD2NX-40"
+  },
+  {
+    "id": "lfe3-150ea",
+    "displayName": "lattice ECP3 LFE3-150EA",
+    "family": "lattice-ecp5",
+    "idCode": "0x01015043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE3-150EA"
+  },
+  {
+    "id": "lfe3-70e",
+    "displayName": "lattice ECP3 LFE3-70E",
+    "family": "lattice-ecp5",
+    "idCode": "0x01014043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE3-70E"
+  },
+  {
+    "id": "lfe5u-12",
+    "displayName": "lattice ECP5 LFE5U-12",
+    "family": "lattice-ecp5",
+    "idCode": "0x21111043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5U-12"
+  },
+  {
+    "id": "lfe5u-25",
+    "displayName": "lattice ECP5 LFE5U-25",
+    "family": "lattice-ecp5",
+    "idCode": "0x41111043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5U-25"
+  },
+  {
+    "id": "lfe5u-45",
+    "displayName": "lattice ECP5 LFE5U-45",
+    "family": "lattice-ecp5",
+    "idCode": "0x41112043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5U-45"
+  },
+  {
+    "id": "lfe5u-85f",
+    "displayName": "lattice ECP5 LFE5U-85",
+    "family": "lattice-ecp5",
+    "idCode": "0x41113043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5U-85"
+  },
+  {
+    "id": "lfe5um-25",
+    "displayName": "lattice ECP5 LFE5UM-25",
+    "family": "lattice-ecp5",
+    "idCode": "0x01111043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5UM-25"
+  },
+  {
+    "id": "lfe5um-45",
+    "displayName": "lattice ECP5 LFE5UM-45",
+    "family": "lattice-ecp5",
+    "idCode": "0x01112043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5UM-45"
+  },
+  {
+    "id": "lfe5um-85",
+    "displayName": "lattice ECP5 LFE5UM-85",
+    "family": "lattice-ecp5",
+    "idCode": "0x01113043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5UM-85"
+  },
+  {
+    "id": "lfe5um5g-25",
+    "displayName": "lattice ECP5 LFE5UM5G-25",
+    "family": "lattice-ecp5",
+    "idCode": "0x81111043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5UM5G-25"
+  },
+  {
+    "id": "lfe5um5g-45",
+    "displayName": "lattice ECP5 LFE5UM5G-45",
+    "family": "lattice-ecp5",
+    "idCode": "0x81112043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5UM5G-45"
+  },
+  {
+    "id": "lfe5um5g-85",
+    "displayName": "lattice ECP5 LFE5UM5G-85",
+    "family": "lattice-ecp5",
+    "idCode": "0x81113043",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFE5UM5G-85"
+  },
+  {
+    "id": "lfxp2-8e",
+    "displayName": "lattice XP2 LFXP2-8E",
+    "family": "lattice-ecp5",
+    "idCode": "0x0129A043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LFXP2-8E"
+  },
+  {
+    "id": "lifcl-17",
+    "displayName": "lattice CrosslinkNX LIFCL-17",
+    "family": "lattice-nexus",
+    "idCode": "0x010F0043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LIFCL-17"
+  },
+  {
+    "id": "lifcl-40",
+    "displayName": "lattice CrosslinkNX LIFCL-40",
+    "family": "lattice-nexus",
+    "idCode": "0x010F1043",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "lattice",
+    "model": "LIFCL-40"
+  },
+  {
+    "id": "sx160",
+    "displayName": "altera arria 10 SX160",
+    "family": "altera",
+    "idCode": "0x02E620DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX160"
+  },
+  {
+    "id": "sx220",
+    "displayName": "altera arria 10 SX220",
+    "family": "altera",
+    "idCode": "0x02E020DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX220"
+  },
+  {
+    "id": "sx270",
+    "displayName": "altera arria 10 SX270",
+    "family": "altera",
+    "idCode": "0x02E630DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX270"
+  },
+  {
+    "id": "sx320",
+    "displayName": "altera arria 10 SX320",
+    "family": "altera",
+    "idCode": "0x02E030DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX320"
+  },
+  {
+    "id": "sx480",
+    "displayName": "altera arria 10 SX480",
+    "family": "altera",
+    "idCode": "0x02E040DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX480"
+  },
+  {
+    "id": "sx570",
+    "displayName": "altera arria 10 SX570",
+    "family": "altera",
+    "idCode": "0x02E650DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX570"
+  },
+  {
+    "id": "sx660",
+    "displayName": "altera arria 10 SX660",
+    "family": "altera",
+    "idCode": "0x02E050DD",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "altera",
+    "model": "SX660"
+  },
+  {
+    "id": "t20",
+    "displayName": "Efinix Trion T20",
+    "family": "efinix",
+    "idCode": "0x00220A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "t20"
+  },
+  {
+    "id": "t20bga324-t35",
+    "displayName": "efinix Trion T20BGA324/T35",
+    "family": "efinix",
+    "idCode": "0x00240A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "T20BGA324/T35"
+  },
+  {
+    "id": "t4-t8",
+    "displayName": "efinix Trion T4/T8",
+    "family": "efinix",
+    "idCode": "0x00000001",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "T4/T8"
+  },
+  {
+    "id": "t55-t85-t120",
+    "displayName": "efinix Trion T55/T85/T120",
+    "family": "efinix",
+    "idCode": "0x00220A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "T55/T85/T120"
+  },
+  {
+    "id": "t8qfp144-t13-t20",
+    "displayName": "efinix Trion T8QFP144/T13/T20",
+    "family": "efinix",
+    "idCode": "0x00210A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "T8QFP144/T13/T20"
+  },
+  {
+    "id": "ti180",
+    "displayName": "efinix Titanium Ti180",
+    "family": "efinix",
+    "idCode": "0x00690A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 5,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "Ti180"
+  },
+  {
+    "id": "ti35",
+    "displayName": "efinix Titanium Ti35",
+    "family": "efinix",
+    "idCode": "0x00661A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 5,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "Ti35"
+  },
+  {
+    "id": "ti375",
+    "displayName": "efinix Titanium Ti375",
+    "family": "efinix",
+    "idCode": "0x006A0A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 5,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "Ti375"
+  },
+  {
+    "id": "ti60",
+    "displayName": "efinix Titanium Ti60",
+    "family": "efinix",
+    "idCode": "0x00660A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 5,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "Ti60"
+  },
+  {
+    "id": "ti60es",
+    "displayName": "efinix Titanium Ti60ES",
+    "family": "efinix",
+    "idCode": "0x00360A79",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 5,
+    "capabilities": [
+      "SramLoad",
+      "DirectSpiFlash",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "efinix",
+    "model": "Ti60ES"
+  },
+  {
+    "id": "xc2c128",
+    "displayName": "xilinx xc2c xc2c128",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D8A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c128"
+  },
+  {
+    "id": "xc2c128-06d8b093",
+    "displayName": "xilinx xc2c xc2c128",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D8B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c128"
+  },
+  {
+    "id": "xc2c128-06d8c093",
+    "displayName": "xilinx xc2c xc2c128",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D8C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c128"
+  },
+  {
+    "id": "xc2c128-06d8e093",
+    "displayName": "xilinx xc2c xc2c128",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D8E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c128"
+  },
+  {
+    "id": "xc2c256",
+    "displayName": "xilinx xc2c xc2c256",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D4A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c256"
+  },
+  {
+    "id": "xc2c256-06d4b093",
+    "displayName": "xilinx xc2c xc2c256",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D4B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c256"
+  },
+  {
+    "id": "xc2c256-06d4c093",
+    "displayName": "xilinx xc2c xc2c256",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D4C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c256"
+  },
+  {
+    "id": "xc2c256-06d4d093",
+    "displayName": "xilinx xc2c xc2c256",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D4D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c256"
+  },
+  {
+    "id": "xc2c256-06d4e093",
+    "displayName": "xilinx xc2c xc2c256",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D4E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c256"
+  },
+  {
+    "id": "xc2c32",
+    "displayName": "xilinx xc2c xc2c32",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C1C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32"
+  },
+  {
+    "id": "xc2c32-06c1d093",
+    "displayName": "xilinx xc2c xc2c32",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C1D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32"
+  },
+  {
+    "id": "xc2c32a",
+    "displayName": "xilinx xc2c xc2c32a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C1B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32a"
+  },
+  {
+    "id": "xc2c32a-06e1b093",
+    "displayName": "xilinx xc2c xc2c32a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E1B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32a"
+  },
+  {
+    "id": "xc2c32a-06e1c093",
+    "displayName": "xilinx xc2c xc2c32a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E1C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32a"
+  },
+  {
+    "id": "xc2c32a-06e1d093",
+    "displayName": "xilinx xc2c xc2c32a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E1D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32a"
+  },
+  {
+    "id": "xc2c32a-86e1a093",
+    "displayName": "xilinx xc2c xc2c32a",
+    "family": "xilinx-cpld",
+    "idCode": "0x86E1A093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c32a"
+  },
+  {
+    "id": "xc2c384",
+    "displayName": "xilinx xc2c xc2c384",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D5A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c384"
+  },
+  {
+    "id": "xc2c384-06d5b093",
+    "displayName": "xilinx xc2c xc2c384",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D5B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c384"
+  },
+  {
+    "id": "xc2c384-06d5c093",
+    "displayName": "xilinx xc2c xc2c384",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D5C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c384"
+  },
+  {
+    "id": "xc2c384-06d5d093",
+    "displayName": "xilinx xc2c xc2c384",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D5D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c384"
+  },
+  {
+    "id": "xc2c384-06d5e093",
+    "displayName": "xilinx xc2c xc2c384",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D5E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c384"
+  },
+  {
+    "id": "xc2c512",
+    "displayName": "xilinx xc2c xc2c512",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D7A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c512"
+  },
+  {
+    "id": "xc2c512-06d7c093",
+    "displayName": "xilinx xc2c xc2c512",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D7C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c512"
+  },
+  {
+    "id": "xc2c512-06d7e093",
+    "displayName": "xilinx xc2c xc2c512",
+    "family": "xilinx-cpld",
+    "idCode": "0x06D7E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c512"
+  },
+  {
+    "id": "xc2c64",
+    "displayName": "xilinx xc2c xc2c64",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C5A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64"
+  },
+  {
+    "id": "xc2c64-06c5b093",
+    "displayName": "xilinx xc2c xc2c64",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C5B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64"
+  },
+  {
+    "id": "xc2c64-06c5c093",
+    "displayName": "xilinx xc2c xc2c64",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C5C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64"
+  },
+  {
+    "id": "xc2c64-06c5d093",
+    "displayName": "xilinx xc2c xc2c64",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C5D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64"
+  },
+  {
+    "id": "xc2c64-06c5e093",
+    "displayName": "xilinx xc2c xc2c64",
+    "family": "xilinx-cpld",
+    "idCode": "0x06C5E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64"
+  },
+  {
+    "id": "xc2c64a",
+    "displayName": "xilinx xc2c xc2c64a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E59093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64a"
+  },
+  {
+    "id": "xc2c64a-06e5a093",
+    "displayName": "xilinx xc2c xc2c64a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E5A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64a"
+  },
+  {
+    "id": "xc2c64a-06e5b093",
+    "displayName": "xilinx xc2c xc2c64a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E5B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64a"
+  },
+  {
+    "id": "xc2c64a-06e5c093",
+    "displayName": "xilinx xc2c xc2c64a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E5C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64a"
+  },
+  {
+    "id": "xc2c64a-06e5d093",
+    "displayName": "xilinx xc2c xc2c64a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E5D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64a"
+  },
+  {
+    "id": "xc2c64a-06e5e093",
+    "displayName": "xilinx xc2c xc2c64a",
+    "family": "xilinx-cpld",
+    "idCode": "0x06E5E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc2c64a"
+  },
+  {
+    "id": "xc3s100e",
+    "displayName": "xilinx spartan3e xc3s100e",
+    "family": "xilinx-3",
+    "idCode": "0x01C10093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc3s100e"
+  },
+  {
+    "id": "xc3s100e-11c10093",
+    "displayName": "xilinx spartan3e xc3s100e",
+    "family": "xilinx-3",
+    "idCode": "0x11C10093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc3s100e"
+  },
+  {
+    "id": "xc3s200",
+    "displayName": "xilinx spartan3 xc3s200",
+    "family": "xilinx-3",
+    "idCode": "0x01414093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc3s200"
+  },
+  {
+    "id": "xc3s250e",
+    "displayName": "xilinx spartan3e xc3s250e",
+    "family": "xilinx-3",
+    "idCode": "0x11C1A093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc3s250e"
+  },
+  {
+    "id": "xc3s500e",
+    "displayName": "xilinx spartan3e xc3s500e",
+    "family": "xilinx-3",
+    "idCode": "0x01C22093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc3s500e"
+  },
+  {
+    "id": "xc6slx100",
+    "displayName": "xilinx spartan6 xc6slx100",
+    "family": "xilinx-6",
+    "idCode": "0x04011093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx100.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx100"
+  },
+  {
+    "id": "xc6slx150t",
+    "displayName": "xilinx spartan6 xc6slx150T",
+    "family": "xilinx-6",
+    "idCode": "0x4403D093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx150t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx150T"
+  },
+  {
+    "id": "xc6slx16",
+    "displayName": "xilinx spartan6 xc6slx16",
+    "family": "xilinx-6",
+    "idCode": "0x04002093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx16.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx16"
+  },
+  {
+    "id": "xc6slx25",
+    "displayName": "xilinx spartan6 xc6slx25",
+    "family": "xilinx-6",
+    "idCode": "0x04004093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx25.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx25"
+  },
+  {
+    "id": "xc6slx25t",
+    "displayName": "xilinx spartan6 xc6slx25T",
+    "family": "xilinx-6",
+    "idCode": "0x24024093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx25t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx25T"
+  },
+  {
+    "id": "xc6slx45",
+    "displayName": "xilinx spartan6 xc6slx45",
+    "family": "xilinx-6",
+    "idCode": "0x04008093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx45.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx45"
+  },
+  {
+    "id": "xc6slx45t",
+    "displayName": "xilinx spartan6 xc6slx45T",
+    "family": "xilinx-6",
+    "idCode": "0x04028093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx45t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx45T"
+  },
+  {
+    "id": "xc6slx9",
+    "displayName": "xilinx spartan6 xc6slx9",
+    "family": "xilinx-6",
+    "idCode": "0x04001093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6slx9.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6slx9"
+  },
+  {
+    "id": "xc6vlx130t",
+    "displayName": "xilinx virtex6 xc6vlx130t",
+    "family": "xilinx-7",
+    "idCode": "0x8424A093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 10,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc6vlx130t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc6vlx130t"
+  },
+  {
+    "id": "xc7a100t",
+    "displayName": "xilinx artix a7 100t xc7a100",
+    "family": "xilinx-7",
+    "idCode": "0x03631093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a100.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a100"
+  },
+  {
+    "id": "xc7a12t",
+    "displayName": "xilinx artix a7 12t xc7a12t",
+    "family": "xilinx-7",
+    "idCode": "0x037C3093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a12t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a12t"
+  },
+  {
+    "id": "xc7a15",
+    "displayName": "xilinx artix a7 15t xc7a15",
+    "family": "xilinx-7",
+    "idCode": "0x0362E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a15.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a15"
+  },
+  {
+    "id": "xc7a200",
+    "displayName": "xilinx artix a7 200t xc7a200",
+    "family": "xilinx-7",
+    "idCode": "0x03636093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a200.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a200"
+  },
+  {
+    "id": "xc7a25",
+    "displayName": "xilinx artix a7 25t xc7a25",
+    "family": "xilinx-7",
+    "idCode": "0x037C2093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a25.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a25"
+  },
+  {
+    "id": "xc7a35t",
+    "displayName": "xilinx artix a7 35t xc7a35",
+    "family": "xilinx-7",
+    "idCode": "0x0362D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a35.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a35"
+  },
+  {
+    "id": "xc7a50t",
+    "displayName": "xilinx artix a7 50t xc7a50t",
+    "family": "xilinx-7",
+    "idCode": "0x0362C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a50t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a50t"
+  },
+  {
+    "id": "xc7a75t",
+    "displayName": "xilinx artix a7 75t xc7a75t",
+    "family": "xilinx-7",
+    "idCode": "0x03632093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7a75t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7a75t"
+  },
+  {
+    "id": "xc7k160t",
+    "displayName": "xilinx kintex7 xc7k160t",
+    "family": "xilinx-7",
+    "idCode": "0x0364C093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k160t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k160t"
+  },
+  {
+    "id": "xc7k325t",
+    "displayName": "xilinx kintex7 xc7k325t",
+    "family": "xilinx-7",
+    "idCode": "0x03651093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k325t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k325t"
+  },
+  {
+    "id": "xc7k355t",
+    "displayName": "xilinx kintex7 xc7k355t",
+    "family": "xilinx-7",
+    "idCode": "0x03747093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k355t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k355t"
+  },
+  {
+    "id": "xc7k410t",
+    "displayName": "xilinx kintex7 xc7k410t",
+    "family": "xilinx-7",
+    "idCode": "0x03656093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k410t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k410t"
+  },
+  {
+    "id": "xc7k420t",
+    "displayName": "xilinx kintex7 xc7k420t",
+    "family": "xilinx-7",
+    "idCode": "0x23752093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k420t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k420t"
+  },
+  {
+    "id": "xc7k480t",
+    "displayName": "xilinx kintex7 xc7k480t",
+    "family": "xilinx-7",
+    "idCode": "0x23751093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k480t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k480t"
+  },
+  {
+    "id": "xc7k70t",
+    "displayName": "xilinx kintex7 xc7k70t",
+    "family": "xilinx-7",
+    "idCode": "0x03647093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7k70t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7k70t"
+  },
+  {
+    "id": "xc7s100",
+    "displayName": "xilinx spartan7 xc7s100",
+    "family": "xilinx-7",
+    "idCode": "0x037C7093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7s100.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7s100"
+  },
+  {
+    "id": "xc7s15ftgb196-1",
+    "displayName": "xilinx spartan7 xc7s15ftgb196-1",
+    "family": "xilinx-7",
+    "idCode": "0x03620093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7s15ftgb196-1.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7s15ftgb196-1"
+  },
+  {
+    "id": "xc7s25",
+    "displayName": "xilinx spartan7 xc7s25",
+    "family": "xilinx-7",
+    "idCode": "0x037C4093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7s25.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7s25"
+  },
+  {
+    "id": "xc7s50",
+    "displayName": "xilinx spartan7 xc7s50",
+    "family": "xilinx-7",
+    "idCode": "0x0362F093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7s50.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7s50"
+  },
+  {
+    "id": "xc7s6",
+    "displayName": "xilinx spartan7 xc7s6",
+    "family": "xilinx-7",
+    "idCode": "0x03622093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7s6.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7s6"
+  },
+  {
+    "id": "xc7s75",
+    "displayName": "xilinx spartan7 xc7s75",
+    "family": "xilinx-7",
+    "idCode": "0x037C8093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7s75.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7s75"
+  },
+  {
+    "id": "xc7v2000t",
+    "displayName": "xilinx virtex7 xc7v2000t",
+    "family": "xilinx-7",
+    "idCode": "0x036B3093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7v2000t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7v2000t"
+  },
+  {
+    "id": "xc7v585t",
+    "displayName": "xilinx virtex7 xc7v585t",
+    "family": "xilinx-7",
+    "idCode": "0x03671093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7v585t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7v585t"
+  },
+  {
+    "id": "xc7vh580t",
+    "displayName": "xilinx virtex7 xc7vh580t",
+    "family": "xilinx-7",
+    "idCode": "0x036D9093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 22,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vh580t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vh580t"
+  },
+  {
+    "id": "xc7vh870t",
+    "displayName": "xilinx virtex7 xc7vh870t",
+    "family": "xilinx-7",
+    "idCode": "0x036DB093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 38,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vh870t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vh870t"
+  },
+  {
+    "id": "xc7vx1140t",
+    "displayName": "xilinx virtex7 xc7vx1140t",
+    "family": "xilinx-7",
+    "idCode": "0x036D5093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx1140t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx1140t"
+  },
+  {
+    "id": "xc7vx330t",
+    "displayName": "xilinx virtex7 xc7vx330t",
+    "family": "xilinx-7",
+    "idCode": "0x03667093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx330t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx330t"
+  },
+  {
+    "id": "xc7vx415t",
+    "displayName": "xilinx virtex7 xc7vx415t",
+    "family": "xilinx-7",
+    "idCode": "0x03682093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx415t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx415t"
+  },
+  {
+    "id": "xc7vx485t",
+    "displayName": "xilinx virtex7 xc7vx485t",
+    "family": "xilinx-7",
+    "idCode": "0x03687093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx485t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx485t"
+  },
+  {
+    "id": "xc7vx550t",
+    "displayName": "xilinx virtex7 xc7vx550t",
+    "family": "xilinx-7",
+    "idCode": "0x03692093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx550t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx550t"
+  },
+  {
+    "id": "xc7vx690t",
+    "displayName": "xilinx virtex7 xc7vx690t",
+    "family": "xilinx-7",
+    "idCode": "0x33691093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx690t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx690t"
+  },
+  {
+    "id": "xc7vx980t",
+    "displayName": "xilinx virtex7 xc7vx980t",
+    "family": "xilinx-7",
+    "idCode": "0x03696093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7vx980t.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7vx980t"
+  },
+  {
+    "id": "xc7z007s",
+    "displayName": "xilinx zynq xc7z007s",
+    "family": "xilinx-7",
+    "idCode": "0x13723093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7z007s.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7z007s"
+  },
+  {
+    "id": "xc7z010",
+    "displayName": "xilinx zynq xc7z010",
+    "family": "xilinx-7",
+    "idCode": "0x03722093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7z010.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7z010"
+  },
+  {
+    "id": "xc7z020",
+    "displayName": "xilinx zynq xc7z020",
+    "family": "xilinx-7",
+    "idCode": "0x03727093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7z020.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7z020"
+  },
+  {
+    "id": "xc7z030",
+    "displayName": "xilinx zynq xc7z030",
+    "family": "xilinx-7",
+    "idCode": "0x1372C093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7z030.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7z030"
+  },
+  {
+    "id": "xc7z045",
+    "displayName": "xilinx zynq xc7z045",
+    "family": "xilinx-7",
+    "idCode": "0x23731093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7z045.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7z045"
+  },
+  {
+    "id": "xc7z100",
+    "displayName": "xilinx zynq xc7z100",
+    "family": "xilinx-7",
+    "idCode": "0x03736093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xc7z100.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc7z100"
+  },
+  {
+    "id": "xc95144xl",
+    "displayName": "xilinx xc9500xl xc95144xl",
+    "family": "xilinx-cpld",
+    "idCode": "0x09608093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc95144xl"
+  },
+  {
+    "id": "xc95288xl",
+    "displayName": "xilinx xc9500xl xc95288xl",
+    "family": "xilinx-cpld",
+    "idCode": "0x09616093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc95288xl"
+  },
+  {
+    "id": "xc9536xl",
+    "displayName": "xilinx xc9500xl xc9536xl",
+    "family": "xilinx-cpld",
+    "idCode": "0x09602093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc9536xl"
+  },
+  {
+    "id": "xc9572xl",
+    "displayName": "xilinx xc9500xl xc9572xl",
+    "family": "xilinx-cpld",
+    "idCode": "0x09604093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xc9572xl"
+  },
+  {
+    "id": "xcau10p",
+    "displayName": "xilinx artixusp xcau10p",
+    "family": "xilinx-7",
+    "idCode": "0x04AC4033",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcau10p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcau10p"
+  },
+  {
+    "id": "xcau10p-04ac4093",
+    "displayName": "xilinx artixusp xcau10p",
+    "family": "xilinx-7",
+    "idCode": "0x04AC4093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcau10p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcau10p"
+  },
+  {
+    "id": "xcau15p",
+    "displayName": "xilinx artixusp xcau15p",
+    "family": "xilinx-7",
+    "idCode": "0x04AC2093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcau15p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcau15p"
+  },
+  {
+    "id": "xcau20p",
+    "displayName": "xilinx artixusp xcau20p",
+    "family": "xilinx-7",
+    "idCode": "0x04A65093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcau20p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcau20p"
+  },
+  {
+    "id": "xcau25p",
+    "displayName": "xilinx artixusp xcau25p",
+    "family": "xilinx-7",
+    "idCode": "0x04A64093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcau25p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcau25p"
+  },
+  {
+    "id": "xcau7p",
+    "displayName": "xilinx artixusp xcau7p",
+    "family": "xilinx-7",
+    "idCode": "0x04AF6093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcau7p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcau7p"
+  },
+  {
+    "id": "xcf01s",
+    "displayName": "xilinx xcf xcf01s",
+    "family": "xilinx-xcf",
+    "idCode": "0x05044093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcf01s"
+  },
+  {
+    "id": "xcf02s",
+    "displayName": "xilinx xcf xcf02s",
+    "family": "xilinx-xcf",
+    "idCode": "0x05045093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcf02s"
+  },
+  {
+    "id": "xcf04s",
+    "displayName": "xilinx xcf xcf04s",
+    "family": "xilinx-xcf",
+    "idCode": "0x05046093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 8,
+    "capabilities": [
+      "InternalFlash",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcf04s"
+  },
+  {
+    "id": "xck24",
+    "displayName": "xilinx zynqmp_cfgn xck24",
+    "family": "xilinx-usp",
+    "idCode": "0x08E24126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xck24"
+  },
+  {
+    "id": "xck24-04712093",
+    "displayName": "xilinx zynqmp xck24",
+    "family": "xilinx-usp",
+    "idCode": "0x04712093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xck24"
+  },
+  {
+    "id": "xck26",
+    "displayName": "xilinx zynqmp_cfgn xck26",
+    "family": "xilinx-usp",
+    "idCode": "0x08E48126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xck26"
+  },
+  {
+    "id": "xck26-04724093",
+    "displayName": "xilinx zynqmp xck26",
+    "family": "xilinx-usp",
+    "idCode": "0x04724093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xck26"
+  },
+  {
+    "id": "xcku035",
+    "displayName": "xilinx kintexus xcku035",
+    "family": "xilinx-7",
+    "idCode": "0x13823093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku035.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku035"
+  },
+  {
+    "id": "xcku040",
+    "displayName": "xilinx kintexus xcku040",
+    "family": "xilinx-7",
+    "idCode": "0x13822093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku040.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku040"
+  },
+  {
+    "id": "xcku060",
+    "displayName": "xilinx kintexus xcku060",
+    "family": "xilinx-7",
+    "idCode": "0x13919093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku060.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku060"
+  },
+  {
+    "id": "xcku095",
+    "displayName": "xilinx kintexus xcku095",
+    "family": "xilinx-7",
+    "idCode": "0x23844093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku095.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku095"
+  },
+  {
+    "id": "xcku115",
+    "displayName": "xilinx kintexus xcku115",
+    "family": "xilinx-7",
+    "idCode": "0x1390D093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku115.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku115"
+  },
+  {
+    "id": "xcku11p",
+    "displayName": "xilinx kintexusp xcku11p",
+    "family": "xilinx-7",
+    "idCode": "0x04A4E093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku11p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku11p"
+  },
+  {
+    "id": "xcku11p-04a51093",
+    "displayName": "xilinx kintexusp xcku11p",
+    "family": "xilinx-7",
+    "idCode": "0x04A51093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku11p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku11p"
+  },
+  {
+    "id": "xcku13p",
+    "displayName": "xilinx kintexusp xcku13p",
+    "family": "xilinx-7",
+    "idCode": "0x04A52093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku13p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku13p"
+  },
+  {
+    "id": "xcku15p",
+    "displayName": "xilinx kintexusp xcku15p",
+    "family": "xilinx-7",
+    "idCode": "0x04A56093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku15p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku15p"
+  },
+  {
+    "id": "xcku15p-04a59093",
+    "displayName": "xilinx kintexusp xcku15p",
+    "family": "xilinx-7",
+    "idCode": "0x04A59093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku15p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku15p"
+  },
+  {
+    "id": "xcku19p",
+    "displayName": "xilinx kintexusp xcku19p",
+    "family": "xilinx-7",
+    "idCode": "0x04ACF093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku19p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku19p"
+  },
+  {
+    "id": "xcku19p-04ad3093",
+    "displayName": "xilinx kintexusp xcku19p",
+    "family": "xilinx-7",
+    "idCode": "0x04AD3093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku19p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku19p"
+  },
+  {
+    "id": "xcku3p",
+    "displayName": "xilinx kintexusp xcku3p",
+    "family": "xilinx-7",
+    "idCode": "0x04A63093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku3p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku3p"
+  },
+  {
+    "id": "xcku5p",
+    "displayName": "xilinx kintexusp xcku5p",
+    "family": "xilinx-7",
+    "idCode": "0x04A62093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku5p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku5p"
+  },
+  {
+    "id": "xcku9p",
+    "displayName": "xilinx kintexusp xcku9p",
+    "family": "xilinx-7",
+    "idCode": "0x0484A093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcku9p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcku9p"
+  },
+  {
+    "id": "xcsu100p",
+    "displayName": "xilinx spartanusp xcsu100p",
+    "family": "xilinx-7",
+    "idCode": "0x04E98093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu100p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu100p"
+  },
+  {
+    "id": "xcsu10p",
+    "displayName": "xilinx spartanusp xcsu10p",
+    "family": "xilinx-7",
+    "idCode": "0x04E81093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu10p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu10p"
+  },
+  {
+    "id": "xcsu150p",
+    "displayName": "xilinx spartanusp xcsu150p",
+    "family": "xilinx-7",
+    "idCode": "0x04EA1093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu150p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu150p"
+  },
+  {
+    "id": "xcsu200p",
+    "displayName": "xilinx spartanusp xcsu200p",
+    "family": "xilinx-7",
+    "idCode": "0x04EA0093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu200p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu200p"
+  },
+  {
+    "id": "xcsu25p",
+    "displayName": "xilinx spartanusp xcsu25p",
+    "family": "xilinx-7",
+    "idCode": "0x04E82093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu25p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu25p"
+  },
+  {
+    "id": "xcsu35p",
+    "displayName": "xilinx spartanusp xcsu35p",
+    "family": "xilinx-7",
+    "idCode": "0x04E80093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu35p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu35p"
+  },
+  {
+    "id": "xcsu45p",
+    "displayName": "xilinx spartanusp xcsu45p",
+    "family": "xilinx-7",
+    "idCode": "0x04EB1093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu45p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu45p"
+  },
+  {
+    "id": "xcsu55p",
+    "displayName": "xilinx spartanusp xcsu55p",
+    "family": "xilinx-7",
+    "idCode": "0x04E90093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu55p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu55p"
+  },
+  {
+    "id": "xcsu60p",
+    "displayName": "xilinx spartanusp xcsu60p",
+    "family": "xilinx-7",
+    "idCode": "0x04EB2093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu60p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu60p"
+  },
+  {
+    "id": "xcsu65p",
+    "displayName": "xilinx spartanusp xcsu65p",
+    "family": "xilinx-7",
+    "idCode": "0x04E99093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcsu65p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcsu65p"
+  },
+  {
+    "id": "xcvu095",
+    "displayName": "xilinx virtexus xcvu095",
+    "family": "xilinx-7",
+    "idCode": "0x03842093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu095.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu095"
+  },
+  {
+    "id": "xcvu11p",
+    "displayName": "xilinx virtexusp xcvu11p",
+    "family": "xilinx-7",
+    "idCode": "0x04B49093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 18,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu11p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu11p"
+  },
+  {
+    "id": "xcvu11p-04b4f093",
+    "displayName": "xilinx virtexusp xcvu11p",
+    "family": "xilinx-7",
+    "idCode": "0x04B4F093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 18,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu11p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu11p"
+  },
+  {
+    "id": "xcvu13p",
+    "displayName": "xilinx virtexusp xcvu13p",
+    "family": "xilinx-7",
+    "idCode": "0x04B51093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu13p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu13p"
+  },
+  {
+    "id": "xcvu13p-04b55093",
+    "displayName": "xilinx virtexusp xcvu13p",
+    "family": "xilinx-7",
+    "idCode": "0x04B55093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu13p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu13p"
+  },
+  {
+    "id": "xcvu15p",
+    "displayName": "xilinx virtexusp xcvu15p",
+    "family": "xilinx-7",
+    "idCode": "0x04BA3093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu15p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu15p"
+  },
+  {
+    "id": "xcvu19p",
+    "displayName": "xilinx virtexusp xcvu19p",
+    "family": "xilinx-7",
+    "idCode": "0x04BA1093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu19p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu19p"
+  },
+  {
+    "id": "xcvu19p-04ba5093",
+    "displayName": "xilinx virtexusp xcvu19p",
+    "family": "xilinx-7",
+    "idCode": "0x04BA5093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 24,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu19p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu19p"
+  },
+  {
+    "id": "xcvu2p",
+    "displayName": "xilinx virtexusp xcvu2p",
+    "family": "xilinx-7",
+    "idCode": "0x04AEA093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu2p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu2p"
+  },
+  {
+    "id": "xcvu33p",
+    "displayName": "xilinx virtexusp xcvu33p",
+    "family": "xilinx-7",
+    "idCode": "0x04B69093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu33p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu33p"
+  },
+  {
+    "id": "xcvu37p",
+    "displayName": "xilinx virtexusp xcvu37p",
+    "family": "xilinx-7",
+    "idCode": "0x14B79093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 18,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu37p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu37p"
+  },
+  {
+    "id": "xcvu3p",
+    "displayName": "xilinx virtexusp xcvu3p",
+    "family": "xilinx-7",
+    "idCode": "0x04B39093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu3p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu3p"
+  },
+  {
+    "id": "xcvu3p-04b3d093",
+    "displayName": "xilinx virtexusp xcvu3p",
+    "family": "xilinx-7",
+    "idCode": "0x04B3D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu3p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu3p"
+  },
+  {
+    "id": "xcvu5p",
+    "displayName": "xilinx virtexusp xcvu5p",
+    "family": "xilinx-7",
+    "idCode": "0x04B2B093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 12,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu5p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu5p"
+  },
+  {
+    "id": "xcvu5p-04b2f093",
+    "displayName": "xilinx virtexusp xcvu5p",
+    "family": "xilinx-7",
+    "idCode": "0x04B2F093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 12,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu5p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu5p"
+  },
+  {
+    "id": "xcvu7p",
+    "displayName": "xilinx virtexusp xcvu7p",
+    "family": "xilinx-7",
+    "idCode": "0x04B29093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 12,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu7p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu7p"
+  },
+  {
+    "id": "xcvu7p-04b2d093",
+    "displayName": "xilinx virtexusp xcvu7p",
+    "family": "xilinx-7",
+    "idCode": "0x04B2D093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 12,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu7p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu7p"
+  },
+  {
+    "id": "xcvu7p-14b29093",
+    "displayName": "xilinx virtexusp xcvu7p",
+    "family": "xilinx-7",
+    "idCode": "0x14B29093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 12,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu7p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu7p"
+  },
+  {
+    "id": "xcvu9p",
+    "displayName": "xilinx virtexusp xcvu9p",
+    "family": "xilinx-7",
+    "idCode": "0x04B31093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 18,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu9p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu9p"
+  },
+  {
+    "id": "xcvu9p-04b35093",
+    "displayName": "xilinx virtexusp xcvu9p",
+    "family": "xilinx-7",
+    "idCode": "0x04B35093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 18,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu9p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu9p"
+  },
+  {
+    "id": "xcvu9p-14b31093",
+    "displayName": "xilinx virtexusp xcvu9p",
+    "family": "xilinx-7",
+    "idCode": "0x14B31093",
+    "idCodeMask": "0xFFFFFFFF",
+    "irWidth": 18,
+    "capabilities": [
+      "SramLoad",
+      "ExternalSpiFlash",
+      "BpiFlash",
+      "ReadDna",
+      "ReadRegister",
+      "OtpFuse",
+      "Reset"
+    ],
+    "defaultBridgeName": "spiOverJtag_xcvu9p.bit.gz",
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xcvu9p"
+  },
+  {
+    "id": "xczu11eg",
+    "displayName": "xilinx zynqmp_cfgn xczu11eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08E80126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu11eg"
+  },
+  {
+    "id": "xczu11eg-04740093",
+    "displayName": "xilinx zynqmp xczu11eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04740093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu11eg"
+  },
+  {
+    "id": "xczu15eg",
+    "displayName": "xilinx zynqmp_cfgn xczu15eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08EA0126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu15eg"
+  },
+  {
+    "id": "xczu15eg-04750093",
+    "displayName": "xilinx zynqmp xczu15eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04750093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu15eg"
+  },
+  {
+    "id": "xczu17eg",
+    "displayName": "xilinx zynqmp_cfgn xczu17eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08EB2126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu17eg"
+  },
+  {
+    "id": "xczu17eg-04759093",
+    "displayName": "xilinx zynqmp xczu17eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04759093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu17eg"
+  },
+  {
+    "id": "xczu19eg",
+    "displayName": "xilinx zynqmp_cfgn xczu19eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08EB0126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu19eg"
+  },
+  {
+    "id": "xczu19eg-04758093",
+    "displayName": "xilinx zynqmp xczu19eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04758093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu19eg"
+  },
+  {
+    "id": "xczu21dr",
+    "displayName": "xilinx zynqmp_cfgn xczu21dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FC2126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu21dr"
+  },
+  {
+    "id": "xczu21dr-047e1093",
+    "displayName": "xilinx zynqmp xczu21dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047E1093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu21dr"
+  },
+  {
+    "id": "xczu25dr",
+    "displayName": "xilinx zynqmp_cfgn xczu25dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FCA126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu25dr"
+  },
+  {
+    "id": "xczu25dr-047e5093",
+    "displayName": "xilinx zynqmp xczu25dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047E5093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu25dr"
+  },
+  {
+    "id": "xczu27dr",
+    "displayName": "xilinx zynqmp_cfgn xczu27dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FC8126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu27dr"
+  },
+  {
+    "id": "xczu27dr-047e4093",
+    "displayName": "xilinx zynqmp xczu27dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047E4093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu27dr"
+  },
+  {
+    "id": "xczu28dr",
+    "displayName": "xilinx zynqmp_cfgn xczu28dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FC0126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu28dr"
+  },
+  {
+    "id": "xczu28dr-047e0093",
+    "displayName": "xilinx zynqmp xczu28dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047E0093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu28dr"
+  },
+  {
+    "id": "xczu29dr",
+    "displayName": "xilinx zynqmp_cfgn xczu29dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FC4126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu29dr"
+  },
+  {
+    "id": "xczu29dr-047e2093",
+    "displayName": "xilinx zynqmp xczu29dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047E2093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu29dr"
+  },
+  {
+    "id": "xczu2cg-eg",
+    "displayName": "xilinx zynqmp_cfgn xczu2cg/eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08E22126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu2cg/eg"
+  },
+  {
+    "id": "xczu2cg-eg-04711093",
+    "displayName": "xilinx zynqmp xczu2cg/eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04711093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu2cg/eg"
+  },
+  {
+    "id": "xczu39dr",
+    "displayName": "xilinx zynqmp_cfgn xczu39dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FCC126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu39dr"
+  },
+  {
+    "id": "xczu39dr-047e6093",
+    "displayName": "xilinx zynqmp xczu39dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047E6093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu39dr"
+  },
+  {
+    "id": "xczu3cg-eg",
+    "displayName": "xilinx zynqmp_cfgn xczu3cg/eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08E20126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu3cg/eg"
+  },
+  {
+    "id": "xczu3cg-eg-04710093",
+    "displayName": "xilinx zynqmp xczu3cg/eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04710093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu3cg/eg"
+  },
+  {
+    "id": "xczu43dr",
+    "displayName": "xilinx zynqmp_cfgn xczu43dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FFA126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu43dr"
+  },
+  {
+    "id": "xczu43dr-047fd093",
+    "displayName": "xilinx zynqmp xczu43dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047FD093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu43dr"
+  },
+  {
+    "id": "xczu46dr",
+    "displayName": "xilinx zynqmp_cfgn xczu46dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FF0126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu46dr"
+  },
+  {
+    "id": "xczu46dr-047f8093",
+    "displayName": "xilinx zynqmp xczu46dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047F8093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu46dr"
+  },
+  {
+    "id": "xczu47dr",
+    "displayName": "xilinx zynqmp_cfgn xczu47dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FFE126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu47dr"
+  },
+  {
+    "id": "xczu47dr-047ff093",
+    "displayName": "xilinx zynqmp xczu47dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047FF093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu47dr"
+  },
+  {
+    "id": "xczu48dr",
+    "displayName": "xilinx zynqmp_cfgn xczu48dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FF6126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu48dr"
+  },
+  {
+    "id": "xczu48dr-047fb093",
+    "displayName": "xilinx zynqmp xczu48dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047FB093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu48dr"
+  },
+  {
+    "id": "xczu49dr",
+    "displayName": "xilinx zynqmp_cfgn xczu49dr",
+    "family": "xilinx-usp",
+    "idCode": "0x08FFC126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu49dr"
+  },
+  {
+    "id": "xczu49dr-047fe093",
+    "displayName": "xilinx zynqmp xczu49dr",
+    "family": "xilinx-usp",
+    "idCode": "0x047FE093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu49dr"
+  },
+  {
+    "id": "xczu4cg-eg-ev",
+    "displayName": "xilinx zynqmp_cfgn xczu4cg/eg/ev",
+    "family": "xilinx-usp",
+    "idCode": "0x08E42126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu4cg/eg/ev"
+  },
+  {
+    "id": "xczu4cg-eg-ev-04721093",
+    "displayName": "xilinx zynqmp xczu4cg/eg/ev",
+    "family": "xilinx-usp",
+    "idCode": "0x04721093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu4cg/eg/ev"
+  },
+  {
+    "id": "xczu5cg-eg-ev",
+    "displayName": "xilinx zynqmp_cfgn xczu5cg/eg/ev",
+    "family": "xilinx-usp",
+    "idCode": "0x08E40126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu5cg/eg/ev"
+  },
+  {
+    "id": "xczu5cg-eg-ev-04720093",
+    "displayName": "xilinx zynqmp xczu5cg/eg/ev",
+    "family": "xilinx-usp",
+    "idCode": "0x04720093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu5cg/eg/ev"
+  },
+  {
+    "id": "xczu6cg-eg",
+    "displayName": "xilinx zynqmp_cfgn xczu6cg/eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08E72126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu6cg/eg"
+  },
+  {
+    "id": "xczu6cg-eg-04739093",
+    "displayName": "xilinx zynqmp xczu6cg/eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04739093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu6cg/eg"
+  },
+  {
+    "id": "xczu7cg-eg-ev",
+    "displayName": "xilinx zynqmp_cfgn xczu7cg/eg/ev",
+    "family": "xilinx-usp",
+    "idCode": "0x08E60126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu7cg/eg/ev"
+  },
+  {
+    "id": "xczu7cg-eg-ev-04730093",
+    "displayName": "xilinx zynqmp xczu7cg/eg/ev",
+    "family": "xilinx-usp",
+    "idCode": "0x04730093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu7cg/eg/ev"
+  },
+  {
+    "id": "xczu9eg",
+    "displayName": "xilinx zynqmp_cfgn xczu9eg",
+    "family": "xilinx-usp",
+    "idCode": "0x08E70126",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 4,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu9eg"
+  },
+  {
+    "id": "xczu9eg-04738093",
+    "displayName": "xilinx zynqmp xczu9eg",
+    "family": "xilinx-usp",
+    "idCode": "0x04738093",
+    "idCodeMask": "0x0FFFFFFF",
+    "irWidth": 6,
+    "capabilities": [
+      "SramLoad",
+      "ReadDna",
+      "ReadRegister",
+      "Reset"
+    ],
+    "defaultBridgeName": null,
+    "qualification": "Experimental",
+    "manufacturer": "xilinx",
+    "model": "xczu9eg"
+  }
 ]

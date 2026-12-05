@@ -17,7 +17,11 @@ public sealed record CableDescriptor(
     bool SupportsSpi,
     bool SupportsDfu,
     string? DefaultPins,
-    QualificationLevel Qualification);
+    QualificationLevel Qualification,
+    byte? MpsseLowVal = null,
+    byte? MpsseLowDir = null,
+    byte? MpsseHighVal = null,
+    byte? MpsseHighDir = null);
 
 /// <summary>Descriptor for a known FPGA/CPLD/PROM device in the catalog.</summary>
 public sealed record PartDescriptor(
@@ -29,19 +33,31 @@ public sealed record PartDescriptor(
     int IrWidth,
     DeviceCapabilities Capabilities,
     string? DefaultBridgeName,
-    QualificationLevel Qualification);
+    QualificationLevel Qualification,
+    string? Manufacturer = null,
+    string? Model = null);
 
 /// <summary>Descriptor for a known development board in the catalog.</summary>
 public sealed record BoardDescriptor(
     string Id,
     string DisplayName,
-    string PartId,
-    string CableId,
+    string? PartId,
+    string? CableId,
     string? CableInterface,
     uint? DefaultClockHz,
     string? FlashMode,
     bool HasExternalFlash,
-    QualificationLevel Qualification);
+    QualificationLevel Qualification,
+    string? FpgaPartPackage = null,
+    string? Manufacturer = null,
+    string Mode = "jtag",
+    string FlashType = "spi",
+    ushort ResetPin = 0,
+    ushort DonePin = 0,
+    ushort OePin = 0,
+    ushort? DfuVid = null,
+    ushort? DfuPid = null,
+    short? DfuAltSetting = null);
 
 /// <summary>Catalog quirk overlay for SPI NOR flash chips complementing JESD216 SFDP.</summary>
 public sealed record FlashQuirkDescriptor(

@@ -179,7 +179,8 @@ public sealed class ProgrammerService
             : conn.UseXvc ? "xvc-client"
             : !string.IsNullOrWhiteSpace(conn.LegacyLibFtdiPath) ? "ftdi-legacy"
             : !string.IsNullOrWhiteSpace(conn.CableId) ? conn.CableId!
-            : board?.CableId ?? (conn.Simulate ? "simulated" : "ft2232");
+            : !string.IsNullOrWhiteSpace(board?.CableId) ? board.CableId!
+            : (conn.Simulate ? "simulated" : "ft2232");
 
         var cable = cat.FindCable(cableId);
         if (cable is null)
@@ -200,7 +201,9 @@ public sealed class ProgrammerService
         }
         else if (board is not null)
         {
-            part = cat.FindPart(board.PartId);
+            part = !string.IsNullOrWhiteSpace(board.PartId)
+                ? cat.FindPart(board.PartId)
+                : cat.FindPartByPackageOrModel(board.FpgaPartPackage);
         }
 
         uint effectiveClock = conn.FrequencyHz ?? board?.DefaultClockHz ?? cable.DefaultClockHz;
@@ -677,7 +680,12 @@ public sealed class ProgrammerService
             if (cable.DriverKind == "ftdi-mpsse")
             {
                 var mpsse = new FtdiMpsseUsbTransport(usbRes.Value!, cable.Id, iface + 1);
-                var init = await mpsse.InitializeAsync(clockHz, ct).ConfigureAwait(false);
+                var init = await mpsse.InitializeAsync(
+                    clockHz, ct,
+                    cable.MpsseLowVal ?? 0x08,
+                    cable.MpsseLowDir ?? 0x0B,
+                    cable.MpsseHighVal,
+                    cable.MpsseHighDir).ConfigureAwait(false);
                 if (init.IsFailure)
                 {
                     await mpsse.DisposeAsync().ConfigureAwait(false);

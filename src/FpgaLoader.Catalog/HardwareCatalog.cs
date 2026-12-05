@@ -39,7 +39,11 @@ public sealed record CatalogCableJson(
     bool SupportsSpi,
     bool SupportsDfu,
     string? DefaultPins,
-    string Qualification);
+    string Qualification,
+    string? MpsseLowVal = null,
+    string? MpsseLowDir = null,
+    string? MpsseHighVal = null,
+    string? MpsseHighDir = null);
 
 /// <summary>JSON DTO for an FPGA part catalog entry.</summary>
 public sealed record CatalogPartJson(
@@ -51,19 +55,31 @@ public sealed record CatalogPartJson(
     int IrWidth,
     string[] Capabilities,
     string? DefaultBridgeName,
-    string Qualification);
+    string Qualification,
+    string? Manufacturer = null,
+    string? Model = null);
 
 /// <summary>JSON DTO for a development board catalog entry.</summary>
 public sealed record CatalogBoardJson(
     string Id,
     string DisplayName,
-    string PartId,
-    string CableId,
+    string? PartId,
+    string? CableId,
     string? CableInterface,
     uint? DefaultClockHz,
     string? FlashMode,
     bool HasExternalFlash,
-    string Qualification);
+    string Qualification,
+    string? FpgaPartPackage = null,
+    string? Manufacturer = null,
+    string Mode = "jtag",
+    string FlashType = "spi",
+    ushort ResetPin = 0,
+    ushort DonePin = 0,
+    ushort OePin = 0,
+    string? DfuVid = null,
+    string? DfuPid = null,
+    short? DfuAltSetting = null);
 
 /// <summary>JSON DTO for an SPI flash quirk catalog entry.</summary>
 public sealed record CatalogFlashQuirkJson(
@@ -140,15 +156,43 @@ public sealed class HardwareCatalog
     public BoardDescriptor? FindBoard(string id) =>
         string.IsNullOrWhiteSpace(id) ? null : boards.GetValueOrDefault(id.Trim());
 
-    /// <summary>Matches the first catalog part whose masked IDCODE matches <paramref name="idCode"/>.</summary>
+    /// <summary>Matches the first catalog part whose exact or masked IDCODE matches <paramref name="idCode"/>.</summary>
     public PartDescriptor? MatchPartByIdCode(uint idCode)
     {
+        foreach (var part in parts.Values)
+        {
+            if (part.IdCodeMask != 0 && part.IdCode == idCode)
+                return part;
+        }
         foreach (var part in parts.Values)
         {
             if (part.IdCodeMask != 0 && (idCode & part.IdCodeMask) == (part.IdCode & part.IdCodeMask))
                 return part;
         }
         return null;
+    }
+
+    /// <summary>Finds the best-matching part for a full package identifier (e.g. <c>xc7a35tcsg324</c>).</summary>
+    public PartDescriptor? FindPartByPackageOrModel(string? partOrPackage)
+    {
+        if (string.IsNullOrWhiteSpace(partOrPackage))
+            return null;
+        string trimmed = partOrPackage.Trim();
+        if (parts.TryGetValue(trimmed, out var direct))
+            return direct;
+
+        PartDescriptor? best = null;
+        int bestLen = 0;
+        foreach (var part in parts.Values)
+        {
+            string key = part.Model ?? part.Id;
+            if (key.Length > bestLen && trimmed.StartsWith(key, StringComparison.OrdinalIgnoreCase))
+            {
+                best = part;
+                bestLen = key.Length;
+            }
+        }
+        return best;
     }
 
     /// <summary>Matches all cables matching a USB VID/PID pair.</summary>
@@ -193,10 +237,10 @@ public sealed class HardwareCatalog
 
         foreach (var board in boards.Values)
         {
-            if (!parts.ContainsKey(board.PartId))
+            if (!string.IsNullOrWhiteSpace(board.PartId) && !parts.ContainsKey(board.PartId))
                 return CommandResult<Unit>.Fail(CommandError.Validation("missing_board_part",
                     $"Board '{board.Id}' references unknown part '{board.PartId}'."));
-            if (!cables.ContainsKey(board.CableId))
+            if (!string.IsNullOrWhiteSpace(board.CableId) && !cables.ContainsKey(board.CableId))
                 return CommandResult<Unit>.Fail(CommandError.Validation("missing_board_cable",
                     $"Board '{board.Id}' references unknown cable '{board.CableId}'."));
         }
@@ -314,7 +358,11 @@ public sealed class HardwareCatalog
         SupportsSpi: dto.SupportsSpi,
         SupportsDfu: dto.SupportsDfu,
         DefaultPins: dto.DefaultPins,
-        Qualification: Enum.Parse<QualificationLevel>(dto.Qualification, ignoreCase: true));
+        Qualification: Enum.Parse<QualificationLevel>(dto.Qualification, ignoreCase: true),
+        MpsseLowVal: ParseOptionalHexU8(dto.MpsseLowVal),
+        MpsseLowDir: ParseOptionalHexU8(dto.MpsseLowDir),
+        MpsseHighVal: ParseOptionalHexU8(dto.MpsseHighVal),
+        MpsseHighDir: ParseOptionalHexU8(dto.MpsseHighDir));
 
     private static PartDescriptor MapPart(CatalogPartJson dto)
     {
@@ -331,19 +379,31 @@ public sealed class HardwareCatalog
             IrWidth: dto.IrWidth,
             Capabilities: caps,
             DefaultBridgeName: dto.DefaultBridgeName,
-            Qualification: Enum.Parse<QualificationLevel>(dto.Qualification, ignoreCase: true));
+            Qualification: Enum.Parse<QualificationLevel>(dto.Qualification, ignoreCase: true),
+            Manufacturer: dto.Manufacturer,
+            Model: dto.Model);
     }
 
     private static BoardDescriptor MapBoard(CatalogBoardJson dto) => new(
         Id: RequireNonEmpty(dto.Id, "board.id"),
         DisplayName: RequireNonEmpty(dto.DisplayName, "board.displayName"),
-        PartId: RequireNonEmpty(dto.PartId, "board.partId"),
-        CableId: RequireNonEmpty(dto.CableId, "board.cableId"),
+        PartId: string.IsNullOrWhiteSpace(dto.PartId) ? null : dto.PartId.Trim(),
+        CableId: string.IsNullOrWhiteSpace(dto.CableId) ? null : dto.CableId.Trim(),
         CableInterface: dto.CableInterface,
         DefaultClockHz: dto.DefaultClockHz,
         FlashMode: dto.FlashMode,
         HasExternalFlash: dto.HasExternalFlash,
-        Qualification: Enum.Parse<QualificationLevel>(dto.Qualification, ignoreCase: true));
+        Qualification: Enum.Parse<QualificationLevel>(dto.Qualification, ignoreCase: true),
+        FpgaPartPackage: dto.FpgaPartPackage,
+        Manufacturer: dto.Manufacturer,
+        Mode: string.IsNullOrWhiteSpace(dto.Mode) ? "jtag" : dto.Mode,
+        FlashType: string.IsNullOrWhiteSpace(dto.FlashType) ? "spi" : dto.FlashType,
+        ResetPin: dto.ResetPin,
+        DonePin: dto.DonePin,
+        OePin: dto.OePin,
+        DfuVid: ParseOptionalHexU16(dto.DfuVid),
+        DfuPid: ParseOptionalHexU16(dto.DfuPid),
+        DfuAltSetting: dto.DfuAltSetting);
 
     private static FlashQuirkDescriptor MapQuirk(CatalogFlashQuirkJson dto) => new(
         ManufacturerId: ParseHexU8(dto.ManufacturerId),
@@ -367,6 +427,9 @@ public sealed class HardwareCatalog
             return byte.Parse(trimmed.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
         return byte.Parse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture);
     }
+
+    private static byte? ParseOptionalHexU8(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : ParseHexU8(text);
 
     private static ushort? ParseOptionalHexU16(string? text)
     {

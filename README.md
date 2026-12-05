@@ -5,7 +5,7 @@ Clean-room **.NET 11 / C# 15** universal FPGA programmer inspired by [`trabucayr
 ## Architecture Overview
 
 - `FpgaLoader.Abstractions` — pure contracts: `CommandResult<T>`, `CommandError` (`OutcomeUnknown` + `RecoveryReport`), `CommandRegistry`, `HostAuthorizationPolicy`, `AdapterSessionPool`, `IBatchedJtagTransport`, `ISpiTransport`, `IDfuTransport`, and capability-composed device traits (`ISramProgrammable`, `ISpiBridgeProvider`, `IBpiBridgeProvider`, `IInternalFlashProgrammable`, `IDnaReadable`, `IRegisterReadable`, `IOtpProgrammable`).
-- `FpgaLoader.Catalog` — declarative JSON catalogs (`cables.json`, `parts.json`, `boards.json`, `flash-quirks.json`) compiled into `FrozenDictionary` lookups with runtime JSON overlay support and referential-integrity validation.
+- `FpgaLoader.Catalog` — declarative JSON catalogs (`cables.json` [73], `parts.json` [351], `boards.json` [174], `flash-quirks.json` [65]) imported reproducibly via `tools/import_openfpgaloader_catalog.py` into `FrozenDictionary` lookups with runtime JSON overlay support and referential-integrity validation.
 - `FpgaLoader.Formats` — bounded, zero-hardware streaming/span parsers (`.bin`/`.rbf`, Xilinx `.bit`, Gowin `.fs`, Intel `.hex`/`.mcs`, Lattice `.bit`, Altera `.pof`, `.svf`, `.bsd`, plus bounded `.gz` decompression).
 - `FpgaLoader.Jtag` — 16-state IEEE 1149.1 TAP FSM, `JtagBatchBuilder`, multi-TAP chain discovery and selected-TAP BYPASS routing (`--index-chain`, `--misc-device`), SVF executor, and version-1 JSONL tracer with SHA-256 bulk digests.
 - `FpgaLoader.Memory` — JEDEC `0x9F` + JESD216 SFDP auto-geometry `SpiFlashEngine`, CFI `BpiFlashEngine`, sector-aligned erase/write/verify planner, `OutcomeUnknown` recovery reporting, and SHA-256 verified `BridgeBitstreamStore`.
