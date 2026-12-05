@@ -42,6 +42,8 @@ public enum TuiInputMode
     EditOffset = 3,
     /// <summary>Confirming a mutating SRAM/flash/reset operation before execution.</summary>
     ConfirmWrite = 4,
+    /// <summary>Filtering the live LogForge log stream via '/'.</summary>
+    FilterLogs = 5,
 }
 
 /// <summary>Pending mutating operation awaiting explicit user confirmation in the TUI.</summary>
@@ -58,11 +60,13 @@ public enum TuiPendingAction
 }
 
 /// <summary>Mutable UI and session state for the FPGALoader ANSI TUI.</summary>
-public sealed class FpgaTuiState
+public sealed class FpgaTuiState : IDisposable
 {
     private const int MaxLogEntries = 500;
     private readonly List<StaticLogRecord> logBuffer = [];
+    private readonly List<StaticLogRecord> pausedLogBuffer = [];
     private readonly Lock logLock = new();
+    private int? logSinkId;
 
     /// <summary>Currently active tab.</summary>
     public TuiTab ActiveTab { get; set; } = TuiTab.Dashboard;
@@ -118,11 +122,46 @@ public sealed class FpgaTuiState
     /// <summary>Scroll offset inside the catalog table.</summary>
     public int CatalogScrollOffset { get; set; }
 
+    /// <summary>True when LogForge telemetry streaming into the TUI is enabled.</summary>
+    public bool LoggingEnabled { get; set; }
+
+    /// <summary>Active LogForge host configuration options, if logging was configured.</summary>
+    public LogForgeOptions? ActiveLogOptions { get; set; }
+
+    /// <summary>True when live LogForge delivery to the TUI view is paused and buffered.</summary>
+    public bool LogPaused { get; set; }
+
+    /// <summary>Live substring filter applied across LogForge messages, stages, loggers, and properties.</summary>
+    public string LogSearchFilter { get; set; } = string.Empty;
+
+    /// <summary>True when the inline structured-properties inspector is shown on the Logs tab.</summary>
+    public bool ShowLogDetails { get; set; }
+
     /// <summary>Minimum level displayed in the Logs tab.</summary>
-    public StaticLogLevel LogMinLevel { get; set; } = StaticLogLevel.Trace;
+    public StaticLogLevel LogMinLevel { get; set; } = StaticLogLevel.Info;
 
     /// <summary>Scroll offset from bottom of filtered log records.</summary>
     public int LogScrollOffset { get; set; }
+
+    /// <summary>Number of log records buffered while <see cref="LogPaused"/> is true.</summary>
+    public int BufferedWhilePausedCount
+    {
+        get
+        {
+            lock (logLock)
+                return pausedLogBuffer.Count;
+        }
+    }
+
+    /// <summary>True when an in-process LogForge sink is currently attached to this TUI state.</summary>
+    public bool HasAttachedLogSink
+    {
+        get
+        {
+            lock (logLock)
+                return logSinkId.HasValue;
+        }
+    }
 
     /// <summary>Latest JTAG/flash detection result.</summary>
     public DetectResponse? LastDetect { get; set; }
@@ -145,31 +184,153 @@ public sealed class FpgaTuiState
     /// <summary>Status message rendered in the bottom bar.</summary>
     public string StatusBanner { get; set; } = "Ready. Press [1-4] tabs, [d] detect, [p] plan, [?] help, [q] quit.";
 
-    /// <summary>Appends a <see cref="StaticLogRecord"/> to the bounded thread-safe TUI ring buffer.</summary>
+    /// <summary>Appends a <see cref="StaticLogRecord"/> to the bounded thread-safe TUI ring buffer (or pause buffer).</summary>
     public void AppendLog(StaticLogRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
         lock (logLock)
         {
-            logBuffer.Add(record);
-            if (logBuffer.Count > MaxLogEntries)
-                logBuffer.RemoveAt(0);
+            var target = LogPaused ? pausedLogBuffer : logBuffer;
+            target.Add(record);
+            if (target.Count > MaxLogEntries)
+                target.RemoveAt(0);
         }
     }
 
-    /// <summary>Clears captured log records in the TUI viewer.</summary>
+    /// <summary>Clears captured and paused log records in the TUI viewer.</summary>
     public void ClearLogs()
     {
         lock (logLock)
+        {
             logBuffer.Clear();
+            pausedLogBuffer.Clear();
+        }
         LogScrollOffset = 0;
     }
 
-    /// <summary>Returns a thread-safe snapshot of log records filtered by <see cref="LogMinLevel"/>.</summary>
+    /// <summary>Returns a thread-safe snapshot of log records filtered by <see cref="LogMinLevel"/> and <see cref="LogSearchFilter"/>.</summary>
     public StaticLogRecord[] SnapshotLogs()
     {
+        string filter = LogSearchFilter.Trim();
+        bool hasFilter = !string.IsNullOrEmpty(filter);
+
         lock (logLock)
-            return logBuffer.Where(r => r.Level >= LogMinLevel).ToArray();
+        {
+            if (logBuffer.Count == 0)
+                return [];
+
+            var result = new List<StaticLogRecord>(logBuffer.Count);
+            foreach (var r in logBuffer)
+            {
+                if (r.Level < LogMinLevel)
+                    continue;
+                if (hasFilter && !MatchesLogFilter(r, filter))
+                    continue;
+                result.Add(r);
+            }
+            return [.. result];
+        }
+    }
+
+    /// <summary>Attaches or detaches the in-process LogForge sink to match <see cref="LoggingEnabled"/>.</summary>
+    public void SyncLogSubscription()
+    {
+        if (!LoggingEnabled)
+        {
+            DetachLogSink();
+            return;
+        }
+
+        bool needsAttach;
+        lock (logLock)
+            needsAttach = !logSinkId.HasValue;
+        if (!needsAttach)
+            return;
+
+        int id = Log.AddFilteredSink(AppendLog, StaticLogLevel.Trace);
+        bool duplicate = false;
+        lock (logLock)
+        {
+            if (logSinkId.HasValue)
+                duplicate = true;
+            else
+                logSinkId = id;
+        }
+        if (duplicate)
+            Log.RemoveSink(id);
+    }
+
+    /// <summary>Detaches the in-process LogForge sink if currently attached.</summary>
+    public void DetachLogSink()
+    {
+        int? idToRemove;
+        lock (logLock)
+        {
+            idToRemove = logSinkId;
+            logSinkId = null;
+        }
+        if (idToRemove is int id)
+            Log.RemoveSink(id);
+    }
+
+    /// <summary>
+    /// Enables or disables live TUI logging, configuring <c>LogForge</c> when turning on and preserving
+    /// LogForge's zero-overhead disabled fast path when turning off without external sinks.
+    /// </summary>
+    public bool SetLoggingEnabled(bool enabled)
+    {
+        if (enabled)
+        {
+            StaticLogLevel targetLevel = LogMinLevel == StaticLogLevel.Off ? StaticLogLevel.Info : LogMinLevel;
+            LogMinLevel = targetLevel;
+            if (ActiveLogOptions is null)
+            {
+                ActiveLogOptions = new LogForgeOptions(MinimumLevel: targetLevel, EnableBacktrace: true);
+                LogForgeTelemetry.ConfigureHost(ActiveLogOptions);
+            }
+            else
+            {
+                Log.SetEnabled(true);
+                Log.SetMinimumLevel(targetLevel);
+            }
+            LoggingEnabled = true;
+            SyncLogSubscription();
+        }
+        else
+        {
+            LoggingEnabled = false;
+            DetachLogSink();
+            bool hasExternalSinks = !string.IsNullOrWhiteSpace(ActiveLogOptions?.FilePath)
+                                    || !string.IsNullOrWhiteSpace(ActiveLogOptions?.TcpEndpoint)
+                                    || !string.IsNullOrWhiteSpace(ActiveLogOptions?.UdpEndpoint);
+            if (!hasExternalSinks)
+            {
+                Log.DisableBacktrace();
+                Log.SetEnabled(false);
+            }
+        }
+        return LoggingEnabled;
+    }
+
+    /// <summary>Toggles pause state for the live TUI log buffer, flushing buffered records on resume.</summary>
+    public bool ToggleLogPause()
+    {
+        lock (logLock)
+        {
+            LogPaused = !LogPaused;
+            if (!LogPaused)
+            {
+                if (pausedLogBuffer.Count > 0)
+                {
+                    logBuffer.AddRange(pausedLogBuffer);
+                    pausedLogBuffer.Clear();
+                    if (logBuffer.Count > MaxLogEntries)
+                        logBuffer.RemoveRange(0, logBuffer.Count - MaxLogEntries);
+                }
+                LogScrollOffset = 0;
+            }
+            return LogPaused;
+        }
     }
 
     /// <summary>Builds an <see cref="AdapterConnectionOptions"/> from the current TUI session settings.</summary>
@@ -180,4 +341,27 @@ public sealed class FpgaTuiState
         FrequencyHz: FrequencyHz,
         Simulate: Simulate,
         CatalogOverlayPath: catalogOverlayPath);
+
+    /// <summary>Detaches any attached LogForge sink when disposing the TUI session state.</summary>
+    public void Dispose() => DetachLogSink();
+
+    private static bool MatchesLogFilter(StaticLogRecord r, string filter)
+    {
+        if (r.Message.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || (r.Stage?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false)
+            || r.Logger.Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || (r.Exception?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false))
+        {
+            return true;
+        }
+
+        foreach (var kv in r.Properties)
+        {
+            if (kv.Key.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                return true;
+            if (kv.Value?.ToString()?.Contains(filter, StringComparison.OrdinalIgnoreCase) ?? false)
+                return true;
+        }
+        return false;
+    }
 }

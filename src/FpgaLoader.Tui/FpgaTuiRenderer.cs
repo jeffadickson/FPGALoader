@@ -1,6 +1,7 @@
 using System.Text;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Catalog;
+using FpgaLoader.Commands;
 using LogForge.StaticLogger;
 
 namespace FpgaLoader.Tui;
@@ -45,15 +46,23 @@ public static class FpgaTuiRenderer
         string C(string code, string text) => useAnsiColors ? $"{code}{text}{Reset}" : text;
 
         // Line 0: Header bar
+        var logSnapshot = state.SnapshotLogs();
+        int pausedCount = state.BufferedWhilePausedCount;
         string modeBadge = state.Simulate ? C(Cyan, "[SIM]") : C(Yellow, "[HW]");
+        string logBadgePlain = state.LoggingEnabled
+            ? $"[LOG:{state.LogMinLevel}]{(state.LogPaused ? $" [PAUSED +{pausedCount}]" : string.Empty)}"
+            : "[LOG:off]";
+        string logBadge = state.LoggingEnabled
+            ? $"{C(Cyan, $"[LOG:{state.LogMinLevel}]")}{(state.LogPaused ? " " + C(Bold + Yellow, $"[PAUSED +{pausedCount}]") : string.Empty)}"
+            : C(Gray, "[LOG:off]");
         string authBadges = $"{(authPolicy.AllowVolatileWrite ? C(Green, "[SRAM]") : C(Gray, "[sram-ro]"))} " +
                             $"{(authPolicy.AllowPersistentWrite ? C(Green, "[FLASH]") : C(Gray, "[flash-ro]"))} " +
                             $"{(authPolicy.AllowRawJtag ? C(Green, "[RAW]") : C(Gray, "[raw-ro]"))}";
         string headerPlain = $" {title} | Board:{state.SelectedBoardId ?? "-"} | Cable:{state.SelectedCableId ?? "auto"} | Part:{state.SelectedPartId ?? "auto"} ";
-        string headerRight = $"{modeBadge} {authBadges}";
+        string headerRight = $"{modeBadge} {logBadge} {authBadges}";
         string headerLine = useAnsiColors
-            ? $"{HeaderBg}{Bold}{PadTruncate(headerPlain, Math.Max(20, w - 30))}{Reset} {headerRight}"
-            : PadTruncate($"{headerPlain} {(state.Simulate ? "[SIM]" : "[HW]")} {(authPolicy.AllowVolatileWrite ? "[SRAM]" : "[sram-ro]")} {(authPolicy.AllowPersistentWrite ? "[FLASH]" : "[flash-ro]")}", w);
+            ? $"{HeaderBg}{Bold}{PadTruncate(headerPlain, Math.Max(20, w - 42))}{Reset} {headerRight}"
+            : PadTruncate($"{headerPlain} {(state.Simulate ? "[SIM]" : "[HW]")} {logBadgePlain} {(authPolicy.AllowVolatileWrite ? "[SRAM]" : "[sram-ro]")} {(authPolicy.AllowPersistentWrite ? "[FLASH]" : "[flash-ro]")}", w);
         lines.Add(headerLine);
 
         // Line 1: Tab bar
@@ -62,7 +71,10 @@ public static class FpgaTuiRenderer
             string label = $" {num}:{name} ";
             return state.ActiveTab == tab ? C(Bold + Cyan, $"[{label.Trim()}]") : C(Gray, label);
         }
-        lines.Add($"{TabLabel(TuiTab.Dashboard, "1", "Dashboard")}  {TabLabel(TuiTab.Catalog, "2", $"Catalog({catalog.ListBoards().Count}/{catalog.ListCables().Count}/{catalog.ListParts().Count})")}  {TabLabel(TuiTab.Operations, "3", "Operations")}  {TabLabel(TuiTab.Logs, "4", $"Logs({state.SnapshotLogs().Length})")}");
+        string logsTabSuffix = !state.LoggingEnabled
+            ? (logSnapshot.Length > 0 ? $"off:{logSnapshot.Length}" : "off")
+            : (state.LogPaused && pausedCount > 0 ? $"{logSnapshot.Length}+{pausedCount}" : $"{logSnapshot.Length}");
+        lines.Add($"{TabLabel(TuiTab.Dashboard, "1", "Dashboard")}  {TabLabel(TuiTab.Catalog, "2", $"Catalog({catalog.ListBoards().Count}/{catalog.ListCables().Count}/{catalog.ListParts().Count})")}  {TabLabel(TuiTab.Operations, "3", "Operations")}  {TabLabel(TuiTab.Logs, "4", $"Logs({logsTabSuffix})")}");
         lines.Add(C(Dim, new string('-', w)));
 
         // Reserve 2 lines at bottom for Status + Prompt/Hotkeys
@@ -72,7 +84,7 @@ public static class FpgaTuiRenderer
             TuiTab.Dashboard => RenderDashboard(state, catalog, bodyHeight, w, C),
             TuiTab.Catalog => RenderCatalog(state, catalog, bodyHeight, w, C),
             TuiTab.Operations => RenderOperations(state, bodyHeight, w, C),
-            TuiTab.Logs => RenderLogs(state, bodyHeight, w, C),
+            TuiTab.Logs => RenderLogs(state, logSnapshot, bodyHeight, w, C),
             _ => []
         };
 
@@ -91,10 +103,11 @@ public static class FpgaTuiRenderer
         string promptLine = state.InputMode switch
         {
             TuiInputMode.FilterCatalog => C(Yellow, $"Filter > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
+            TuiInputMode.FilterLogs => C(Yellow, $"Log Filter > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
             TuiInputMode.EditImagePath => C(Yellow, $"Image Path > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
             TuiInputMode.EditOffset => C(Yellow, $"Flash Offset (dec or 0xHEX) > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
             TuiInputMode.ConfirmWrite => C(Red + Bold, $"Confirm {state.PendingAction} on {(state.Simulate ? "SIMULATED" : "HARDWARE")} target? Press [y/Enter] to execute, [n/Esc] to cancel"),
-            _ => C(Gray, "[1-4/Tab] Tabs  [d] Detect  [o] Doctor  [p] Plan  [m] Sim/HW  [s] SRAM  [f] Flash  [r] Reset  [q] Quit")
+            _ => C(Gray, "[1-4/Tab] Tabs  [d] Detect  [o] Doctor  [p] Plan  [g] Log  [m] Sim/HW  [s] SRAM  [f] Flash  [r] Reset  [q] Quit")
         };
         lines.Add(promptLine);
 
@@ -238,18 +251,76 @@ public static class FpgaTuiRenderer
         return rows.Take(maxRows).ToList();
     }
 
-    private static List<string> RenderLogs(FpgaTuiState state, int maxRows, int w, Func<string, string, string> c)
+    private static List<string> RenderLogs(FpgaTuiState state, StaticLogRecord[] logs, int maxRows, int w, Func<string, string, string> c)
     {
-        var logs = state.SnapshotLogs();
-        var rows = new List<string>(maxRows)
+        var rows = new List<string>(maxRows);
+        if (!state.LoggingEnabled)
         {
-            $"LogForge Live Stream | MinLevel: {c(Bold + Cyan, state.LogMinLevel.ToString())} ([l] cycle level, [u] clear, [Up/Down] scroll) | Total: {logs.Length}"
-        };
+            rows.Add(c(Yellow + Bold, "LogForge Logging: DISABLED (zero-overhead fast path active)"));
+            rows.Add($"  Press {c(Bold + Cyan, "[g]")} to enable live TUI logging (minimum level: {state.LogMinLevel})");
+            rows.Add(c(Gray, "  CLI flags: --enable-logging | --log-level <trace|debug|info|warn|error>"));
+            rows.Add(c(Gray, "             --log-file <path> | --log-tcp <host:port> | --log-udp <host:port> | --log-filter <spec>"));
+            if (logs.Length > 0 && rows.Count < maxRows)
+            {
+                rows.Add(string.Empty);
+                if (rows.Count < maxRows)
+                    rows.Add(c(Dim, $"  Buffered historical records: {logs.Length} ([u] clear)"));
+                _ = AppendLogLines(rows, state, logs, maxRows - rows.Count, w, c, showFocusMarker: false);
+            }
+            return rows.Take(maxRows).ToList();
+        }
 
-        int listHeight = Math.Max(1, maxRows - 1);
+        string pauseStatus = state.LogPaused
+            ? " | " + c(Bold + Yellow, $"PAUSED (+{state.BufferedWhilePausedCount} buffered)")
+            : string.Empty;
+        string filterLabel = string.IsNullOrEmpty(state.LogSearchFilter) ? "*" : state.LogSearchFilter;
+        rows.Add($"LogForge Live Stream | Level: {c(Bold + Cyan, state.LogMinLevel.ToString())} | Filter: '{filterLabel}' | Total: {logs.Length}{pauseStatus}");
+
+        string sinksSummary = FormatExternalSinksSummary(state.ActiveLogOptions);
+        string hotkeyRow = "[g] Off  [Space] Pause  [/] Search  [l] Level  [b] Backtrace  [Enter] Details  [u] Clear";
+        if (!string.IsNullOrEmpty(sinksSummary))
+            hotkeyRow += $" | Sinks: {sinksSummary}";
+        rows.Add(c(Gray, PadTruncate(hotkeyRow, w)));
+
+        bool showDetails = state.ShowLogDetails && logs.Length > 0 && maxRows >= 6;
+        int listHeight = Math.Max(1, maxRows - 2 - (showDetails ? 3 : 0));
+        int focusedIdx = AppendLogLines(rows, state, logs, listHeight, w, c, showFocusMarker: showDetails);
+
+        if (showDetails && focusedIdx >= 0 && focusedIdx < logs.Length)
+        {
+            var rec = logs[focusedIdx];
+            rows.Add(c(Dim, new string('-', w)));
+            string elapsed = rec.ElapsedMs.HasValue ? $"{rec.ElapsedMs.Value:F2}ms" : "-";
+            rows.Add(c(Bold + Cyan, PadTruncate($"Details | Logger={rec.Logger} | Stage={rec.Stage ?? "-"} | Elapsed={elapsed}", w)));
+
+            var detailParts = new List<string>();
+            foreach (var kv in rec.Properties)
+                detailParts.Add($"{kv.Key}={kv.Value ?? "null"}");
+            if (!string.IsNullOrWhiteSpace(rec.Exception))
+                detailParts.Add($"Exception={rec.Exception}");
+            string detailText = detailParts.Count > 0 ? string.Join(", ", detailParts) : "(no structured properties)";
+            rows.Add(c(Gray, PadTruncate($"  {detailText}", w)));
+        }
+
+        return rows.Take(maxRows).ToList();
+    }
+
+    private static int AppendLogLines(
+        List<string> rows,
+        FpgaTuiState state,
+        StaticLogRecord[] logs,
+        int listHeight,
+        int w,
+        Func<string, string, string> c,
+        bool showFocusMarker)
+    {
+        if (listHeight <= 0 || logs.Length == 0)
+            return -1;
+
         int maxScroll = Math.Max(0, logs.Length - listHeight);
         state.LogScrollOffset = Math.Clamp(state.LogScrollOffset, 0, maxScroll);
         int start = Math.Max(0, logs.Length - listHeight - state.LogScrollOffset);
+        int focusedIdx = Math.Clamp(logs.Length - 1 - state.LogScrollOffset, 0, logs.Length - 1);
 
         for (int i = start; i < Math.Min(logs.Length, start + listHeight); i++)
         {
@@ -263,12 +334,24 @@ public static class FpgaTuiRenderer
                 StaticLogLevel.Error or StaticLogLevel.Fatal => Red,
                 _ => Reset
             };
+            string prefix = showFocusMarker ? (i == focusedIdx ? "> " : "  ") : string.Empty;
             string stage = rec.Stage is not null ? $"[{rec.Stage}] " : string.Empty;
             string elapsed = rec.ElapsedMs.HasValue ? $" ({rec.ElapsedMs.Value:F1}ms)" : string.Empty;
-            string msg = $"{rec.TimestampUtc:HH:mm:ss.fff} {rec.Level,-5} {stage}{rec.Message}{elapsed}";
-            rows.Add(c(color, PadTruncate(msg, w)));
+            string msg = $"{prefix}{rec.TimestampUtc:HH:mm:ss.fff} {rec.Level,-5} {stage}{rec.Message}{elapsed}";
+            rows.Add(c(i == focusedIdx && showFocusMarker ? Bold + color : color, PadTruncate(msg, w)));
         }
-        return rows;
+        return focusedIdx;
+    }
+
+    private static string FormatExternalSinksSummary(LogForgeOptions? options)
+    {
+        if (options is null) return string.Empty;
+        var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(options.FilePath)) parts.Add($"file:{Path.GetFileName(options.FilePath)}");
+        if (!string.IsNullOrWhiteSpace(options.TcpEndpoint)) parts.Add($"tcp:{options.TcpEndpoint}");
+        if (!string.IsNullOrWhiteSpace(options.UdpEndpoint)) parts.Add($"udp:{options.UdpEndpoint}");
+        if (!string.IsNullOrWhiteSpace(options.FilterSpec)) parts.Add($"filter:{options.FilterSpec}");
+        return string.Join(" ", parts);
     }
 
     private static string PadTruncate(string text, int maxLen)

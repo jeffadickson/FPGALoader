@@ -28,7 +28,7 @@ public static class FpgaTuiApp
         }
 
         var state = initialState ?? new FpgaTuiState();
-        int sinkId = Log.AddFilteredSink(rec => state.AppendLog(rec), StaticLogLevel.Trace);
+        state.SyncLogSubscription();
 
         bool prevCursorVisible = true;
         if (OperatingSystem.IsWindows())
@@ -66,7 +66,7 @@ public static class FpgaTuiApp
         }
         finally
         {
-            Log.RemoveSink(sinkId);
+            state.DetachLogSink();
             try { Console.CursorVisible = prevCursorVisible; } catch { /* ignored */ }
             Console.Write("\x1b[?1049l\x1b[0m");
         }

@@ -52,6 +52,7 @@ public static class ModernCli
         var xvcOpt = new Option<bool>("--xvc") { Description = "Connect via Xilinx Virtual Cable TCP." };
         var ipOpt = new Option<string?>("--ip") { Description = "Remote XVC/RBB host IP." };
         var portOpt = new Option<int?>("--port") { Description = "Remote XVC/RBB TCP port." };
+        var enableLoggingOpt = new Option<bool>("--enable-logging") { Description = "Enable LogForge telemetry (and live TUI log streaming)." };
         var logLevelOpt = new Option<string?>("--log-level") { Description = "LogForge minimum level (trace, debug, info, warn, error, fatal, off)." };
         var logFileOpt = new Option<string?>("--log-file") { Description = "Write LogForge NDJSON records to rotating file." };
         var logTcpOpt = new Option<string?>("--log-tcp") { Description = "Stream LogForge NDJSON telemetry to host:port over TCP." };
@@ -60,7 +61,7 @@ public static class ModernCli
 
         void AddLogOptions(Command c)
         {
-            foreach (Option o in new Option[] { logLevelOpt, logFileOpt, logTcpOpt, logUdpOpt, logFilterOpt })
+            foreach (Option o in new Option[] { enableLoggingOpt, logLevelOpt, logFileOpt, logTcpOpt, logUdpOpt, logFilterOpt })
                 c.Options.Add(o);
         }
 
@@ -71,18 +72,33 @@ public static class ModernCli
             AddLogOptions(c);
         }
 
-        void ApplyLogForge(ParseResult r)
+        LogForgeOptions? ApplyLogForge(ParseResult r)
         {
+            bool enableLogging = r.GetValue(enableLoggingOpt);
             string? lvlRaw = r.GetValue(logLevelOpt);
             string? file = r.GetValue(logFileOpt);
             string? tcp = r.GetValue(logTcpOpt);
             string? udp = r.GetValue(logUdpOpt);
             string? filter = r.GetValue(logFilterOpt);
-            if (lvlRaw is null && file is null && tcp is null && udp is null && filter is null)
-                return;
+            if (!enableLogging && lvlRaw is null && file is null && tcp is null && udp is null && filter is null)
+                return null;
 
-            _ = LogForgeTelemetry.TryParseLevel(lvlRaw, out var lvl);
-            LogForgeTelemetry.ConfigureHost(new LogForgeOptions(lvl, file, tcp, udp, filter, EnableBacktrace: lvl <= StaticLogLevel.Debug));
+            StaticLogLevel lvl = StaticLogLevel.Info;
+            if (LogForgeTelemetry.TryParseLevel(lvlRaw, out var parsed))
+                lvl = parsed;
+
+            if (lvl == StaticLogLevel.Off && file is null && tcp is null && udp is null && filter is null && !enableLogging)
+            {
+                Log.SetEnabled(false);
+                return null;
+            }
+
+            if (enableLogging && lvl == StaticLogLevel.Off)
+                lvl = StaticLogLevel.Info;
+
+            var opts = new LogForgeOptions(lvl, file, tcp, udp, filter, EnableBacktrace: lvl <= StaticLogLevel.Debug || enableLogging);
+            LogForgeTelemetry.ConfigureHost(opts);
+            return opts;
         }
 
         AdapterConnectionOptions ReadConn(ParseResult r) => new(
@@ -346,7 +362,7 @@ public static class ModernCli
         AddLogOptions(tuiCmd);
         tuiCmd.SetAction(async (r, ct) =>
         {
-            ApplyLogForge(r);
+            var logOpts = ApplyLogForge(r);
             bool anyWrite = r.GetValue(enableSramOpt) || r.GetValue(enableFlashOpt) || r.GetValue(enableRawOpt);
             var policy = anyWrite
                 ? new HostAuthorizationPolicy(
@@ -355,12 +371,15 @@ public static class ModernCli
                     AllowRawJtag: r.GetValue(enableRawOpt))
                 : HostAuthorizationPolicy.InteractiveCli;
             var tuiService = service ?? new ProgrammerService(policy);
-            var initialState = new FpgaTuiState
+            using var initialState = new FpgaTuiState
             {
                 SelectedBoardId = r.GetValue(boardOpt) ?? "tangprimer20k",
                 SelectedCableId = r.GetValue(cableOpt),
                 SelectedPartId = r.GetValue(partOpt),
                 Simulate = r.GetValue(simOpt) || service is null && r.GetValue(boardOpt) is null,
+                LoggingEnabled = logOpts is not null,
+                ActiveLogOptions = logOpts,
+                LogMinLevel = logOpts?.MinimumLevel ?? StaticLogLevel.Info,
             };
             await FpgaTuiApp.RunAsync(tuiService, policy, initialState, r.GetValue(overlayOpt), ct).ConfigureAwait(false);
             Log.Flush(TimeSpan.FromMilliseconds(250));

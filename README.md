@@ -29,8 +29,9 @@ dotnet run --project src/FpgaLoader.Cli -c Release -- catalog boards
 dotnet run --project src/FpgaLoader.Cli -c Release -- detect --simulate --log-level info
 dotnet run --project src/FpgaLoader.Cli -c Release -- sram load my.fs --board tangprimer20k --simulate --dry-run
 
-# Interactive Truecolor ANSI TUI
+# Interactive Truecolor ANSI TUI (press [g] inside the TUI to toggle LogForge live logging)
 dotnet run --project src/FpgaLoader.Cli -c Release -- tui --simulate --board tangprimer20k
+dotnet run --project src/FpgaLoader.Cli -c Release -- tui --simulate --enable-logging --log-level debug
 
 # openFPGALoader-compatible CLI
 dotnet run --project src/FpgaLoader.Cli.Compat -c Release -- --list-boards

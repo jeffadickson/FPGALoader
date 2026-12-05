@@ -59,6 +59,20 @@ public static class FpgaTuiController
             case ConsoleKey.Enter when state.ActiveTab == TuiTab.Catalog:
                 ApplySelectedCatalogItem(state, catalog);
                 return true;
+
+            case ConsoleKey.Enter when state.ActiveTab == TuiTab.Logs:
+                if (state.LoggingEnabled || state.SnapshotLogs().Length > 0)
+                    state.ShowLogDetails = !state.ShowLogDetails;
+                return true;
+
+            case ConsoleKey.Spacebar when state.ActiveTab == TuiTab.Logs && state.LoggingEnabled:
+            {
+                bool paused = state.ToggleLogPause();
+                state.StatusBanner = paused
+                    ? "Log stream PAUSED (incoming records buffered)."
+                    : "Log stream RESUMED.";
+                return true;
+            }
         }
 
         char ch = char.ToLowerInvariant(key.KeyChar);
@@ -91,10 +105,37 @@ public static class FpgaTuiController
                 return true;
 
             case '/':
-                state.ActiveTab = TuiTab.Catalog;
-                state.InputMode = TuiInputMode.FilterCatalog;
-                state.InputBuffer = state.CatalogFilter;
+                if (state.ActiveTab == TuiTab.Logs)
+                {
+                    state.InputMode = TuiInputMode.FilterLogs;
+                    state.InputBuffer = state.LogSearchFilter;
+                }
+                else
+                {
+                    state.ActiveTab = TuiTab.Catalog;
+                    state.InputMode = TuiInputMode.FilterCatalog;
+                    state.InputBuffer = state.CatalogFilter;
+                }
                 return true;
+
+            case 'g':
+            {
+                bool nowEnabled = state.SetLoggingEnabled(!state.LoggingEnabled);
+                if (nowEnabled)
+                {
+                    state.StatusBanner = $"LogForge live logging ENABLED (level={state.LogMinLevel}).";
+                }
+                else
+                {
+                    bool hasExternal = !string.IsNullOrWhiteSpace(state.ActiveLogOptions?.FilePath)
+                                       || !string.IsNullOrWhiteSpace(state.ActiveLogOptions?.TcpEndpoint)
+                                       || !string.IsNullOrWhiteSpace(state.ActiveLogOptions?.UdpEndpoint);
+                    state.StatusBanner = hasExternal
+                        ? "LogForge TUI logging DISABLED (external sinks remain active)."
+                        : "LogForge live logging DISABLED.";
+                }
+                return true;
+            }
 
             case 'e':
                 state.ActiveTab = TuiTab.Operations;
@@ -132,6 +173,21 @@ public static class FpgaTuiController
                     StaticLogLevel.Warn => StaticLogLevel.Error,
                     _ => StaticLogLevel.Trace,
                 };
+                if (state.LoggingEnabled)
+                    Log.SetMinimumLevel(state.LogMinLevel);
+                state.StatusBanner = $"Log minimum level set to {state.LogMinLevel}.";
+                return true;
+
+            case 'b' when state.ActiveTab == TuiTab.Logs:
+                if (state.LoggingEnabled)
+                {
+                    int count = Log.DumpBacktrace();
+                    state.StatusBanner = $"Dumped {count} LogForge backtrace record(s).";
+                }
+                else
+                {
+                    state.StatusBanner = "Logging is disabled. Press [g] to enable LogForge logging.";
+                }
                 return true;
 
             case 'u' when state.ActiveTab == TuiTab.Logs:
@@ -187,6 +243,11 @@ public static class FpgaTuiController
                 state.CatalogFilter = state.InputBuffer;
                 state.SelectedCatalogIndex = 0;
             }
+            else if (state.InputMode == TuiInputMode.FilterLogs)
+            {
+                state.LogSearchFilter = state.InputBuffer;
+                state.LogScrollOffset = 0;
+            }
             return true;
         }
         if (key.Key == ConsoleKey.Enter)
@@ -196,6 +257,12 @@ public static class FpgaTuiController
                 state.CatalogFilter = state.InputBuffer.Trim();
                 state.SelectedCatalogIndex = 0;
                 state.StatusBanner = $"Catalog filter: '{state.CatalogFilter}'";
+            }
+            else if (state.InputMode == TuiInputMode.FilterLogs)
+            {
+                state.LogSearchFilter = state.InputBuffer.Trim();
+                state.LogScrollOffset = 0;
+                state.StatusBanner = $"Log filter: '{state.LogSearchFilter}'";
             }
             else if (state.InputMode == TuiInputMode.EditImagePath)
             {
@@ -231,6 +298,11 @@ public static class FpgaTuiController
             {
                 state.CatalogFilter = state.InputBuffer;
                 state.SelectedCatalogIndex = 0;
+            }
+            else if (state.InputMode == TuiInputMode.FilterLogs)
+            {
+                state.LogSearchFilter = state.InputBuffer;
+                state.LogScrollOffset = 0;
             }
         }
         return true;
