@@ -1,0 +1,191 @@
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using FpgaLoader.Abstractions.Commands;
+
+namespace FpgaLoader.Formats;
+
+/// <summary>One IEEE 1149.1 boundary cell parsed from a BSDL <c>BOUNDARY_REGISTER</c> attribute.</summary>
+public sealed record BsdlBoundaryCell(
+    int Index,
+    string CellType,
+    string PortName,
+    string Function,
+    string SafeValue,
+    int? ControlCell,
+    string? DisableValue,
+    string? DisableResult);
+
+/// <summary>Device metadata extracted offline from an IEEE 1149.1 BSDL file.</summary>
+public sealed record BsdlDeviceModel(
+    string EntityName,
+    uint IdCodeValue,
+    uint IdCodeMask,
+    int InstructionLength,
+    IReadOnlyDictionary<string, ulong> InstructionOpcodes,
+    int BoundaryLength,
+    IReadOnlyList<BsdlBoundaryCell> BoundaryCells);
+
+/// <summary>Clean-room bounded UTF-8 IEEE 1149.1 BSDL metadata parser.</summary>
+public static partial class BsdlParser
+{
+    private const int MaxFileBytes = 2 * 1024 * 1024;
+
+    [GeneratedRegex(@"entity\s+([A-Za-z_][A-Za-z0-9_]*)\s+is", RegexOptions.IgnoreCase)]
+    private static partial Regex EntityRegex();
+
+    [GeneratedRegex(@"attribute\s+INSTRUCTION_LENGTH\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+(\d+)\s*;", RegexOptions.IgnoreCase)]
+    private static partial Regex IrLenRegex();
+
+    [GeneratedRegex(@"attribute\s+BOUNDARY_LENGTH\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+(\d+)\s*;", RegexOptions.IgnoreCase)]
+    private static partial Regex BoundaryLenRegex();
+
+    [GeneratedRegex(@"attribute\s+IDCODE_REGISTER\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase)]
+    private static partial Regex IdCodeRegex();
+
+    [GeneratedRegex(@"attribute\s+INSTRUCTION_OPCODE\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase)]
+    private static partial Regex OpcodeRegex();
+
+    [GeneratedRegex(@"attribute\s+BOUNDARY_REGISTER\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase)]
+    private static partial Regex BoundaryRegRegex();
+
+    /// <summary>Reads and validates a BSDL file from disk.</summary>
+    public static CommandResult<BsdlDeviceModel> ParseFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_not_found", $"BSDL file '{path}' not found."));
+        byte[] bytes = File.ReadAllBytes(path);
+        if (bytes.Length > MaxFileBytes)
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_too_large", $"BSDL file exceeds {MaxFileBytes} bytes."));
+        return ParseText(Encoding.UTF8.GetString(bytes));
+    }
+
+    /// <summary>Parses BSDL entity attributes into a <see cref="BsdlDeviceModel"/>.</summary>
+    public static CommandResult<BsdlDeviceModel> ParseText(string bsdlText)
+    {
+        if (string.IsNullOrWhiteSpace(bsdlText))
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("empty_bsdl", "BSDL text is empty."));
+
+        // Strip VHDL -- line comments outside quotes simply line-by-line
+        var clean = new StringBuilder();
+        using (var sr = new StringReader(bsdlText))
+        {
+            string? line;
+            while ((line = sr.ReadLine()) is not null)
+            {
+                int comment = line.IndexOf("--", StringComparison.Ordinal);
+                clean.AppendLine(comment >= 0 ? line[..comment] : line);
+            }
+        }
+        string text = clean.ToString();
+
+        var entMatch = EntityRegex().Match(text);
+        if (!entMatch.Success)
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("missing_bsdl_entity", "Missing BSDL entity declaration."));
+        string entityName = entMatch.Groups[1].Value;
+
+        var irMatch = IrLenRegex().Match(text);
+        if (!irMatch.Success || !int.TryParse(irMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int irLen) || irLen is < 2 or > 64)
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_ir_length", "Missing or invalid INSTRUCTION_LENGTH."));
+
+        var bLenMatch = BoundaryLenRegex().Match(text);
+        if (!bLenMatch.Success || !int.TryParse(bLenMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int boundaryLen) || boundaryLen <= 0)
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_boundary_length", "Missing or invalid BOUNDARY_LENGTH."));
+
+        uint idVal = 0, idMask = 0;
+        var idMatch = IdCodeRegex().Match(text);
+        if (idMatch.Success)
+        {
+            string bits = JoinQuotedLiterals(idMatch.Groups[1].Value);
+            if (bits.Length != 32)
+                return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_idcode", "IDCODE_REGISTER must have 32 bits."));
+            for (int i = 0; i < 32; i++)
+            {
+                char ch = char.ToUpperInvariant(bits[i]);
+                idVal <<= 1;
+                idMask <<= 1;
+                if (ch == '1') { idVal |= 1; idMask |= 1; }
+                else if (ch == '0') { idMask |= 1; }
+                else if (ch != 'X')
+                    return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_idcode", $"Invalid IDCODE bit '{ch}'."));
+            }
+        }
+
+        var opcodes = new Dictionary<string, ulong>(StringComparer.OrdinalIgnoreCase);
+        var opMatch = OpcodeRegex().Match(text);
+        if (opMatch.Success)
+        {
+            string joined = JoinQuotedLiterals(opMatch.Groups[1].Value);
+            foreach (string entry in joined.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int lp = entry.IndexOf('(');
+                int rp = entry.LastIndexOf(')');
+                if (lp <= 0 || rp <= lp)
+                    continue;
+                string name = entry[..lp].Trim();
+                string bitStr = entry[(lp + 1)..rp].Trim();
+                if (bitStr.Length != irLen)
+                {
+                    return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_opcode_width",
+                        $"Opcode '{name}' width {bitStr.Length} does not match INSTRUCTION_LENGTH {irLen}."));
+                }
+                ulong code = 0;
+                foreach (char ch in bitStr)
+                {
+                    if (ch is not ('0' or '1'))
+                        return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_opcode_bits", $"Invalid opcode bit in '{name}'."));
+                    code = (code << 1) | (uint)(ch - '0');
+                }
+                opcodes[name] = code;
+            }
+        }
+
+        var cells = new List<BsdlBoundaryCell>();
+        var regMatch = BoundaryRegRegex().Match(text);
+        if (!regMatch.Success)
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("missing_bsdl_boundary_register", "Missing BOUNDARY_REGISTER attribute."));
+
+        string regText = JoinQuotedLiterals(regMatch.Groups[1].Value);
+        var cellPattern = new Regex(@"(\d+)\s*\(\s*([^)]+)\s*\)", RegexOptions.Compiled);
+        foreach (Match cm in cellPattern.Matches(regText))
+        {
+            int idx = int.Parse(cm.Groups[1].Value, CultureInfo.InvariantCulture);
+            string[] parts = cm.Groups[2].Value.Split(',', StringSplitOptions.TrimEntries);
+            if (parts.Length < 4)
+                return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("malformed_bsdl_cell", $"Malformed boundary cell {idx}."));
+
+            int? ctrl = parts.Length >= 5 && int.TryParse(parts[4], out int cVal) ? cVal : null;
+            string? disVal = parts.Length >= 6 ? parts[5] : null;
+            string? disRes = parts.Length >= 7 ? parts[6] : null;
+            cells.Add(new BsdlBoundaryCell(idx, parts[0], parts[1], parts[2], parts[3], ctrl, disVal, disRes));
+        }
+
+        cells.Sort((a, b) => a.Index.CompareTo(b.Index));
+        if (cells.Count != boundaryLen)
+            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_cell_count_mismatch",
+                $"Declared BOUNDARY_LENGTH {boundaryLen} does not match parsed cells ({cells.Count})."));
+
+        for (int i = 0; i < cells.Count; i++)
+        {
+            if (cells[i].Index != i)
+                return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_cell_gap", $"Expected boundary cell index {i}, found {cells[i].Index}."));
+            if (cells[i].ControlCell is int cc && (cc < 0 || cc >= boundaryLen))
+                return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_invalid_control_cell", $"Cell {i} references out-of-range control cell {cc}."));
+        }
+
+        return CommandResult<BsdlDeviceModel>.Ok(new BsdlDeviceModel(
+            entityName, idVal, idMask, irLen, opcodes, boundaryLen, cells));
+    }
+
+    private static string JoinQuotedLiterals(string raw)
+    {
+        var sb = new StringBuilder();
+        bool inQuote = false;
+        foreach (char c in raw)
+        {
+            if (c == '"') { inQuote = !inQuote; continue; }
+            if (inQuote) sb.Append(c);
+        }
+        return sb.ToString();
+    }
+}

@@ -1,0 +1,21 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FpgaLoader.Abstractions/FpgaLoader.Abstractions.csproj" />
+    <Project Path="src/FpgaLoader.Catalog/FpgaLoader.Catalog.csproj" />
+    <Project Path="src/FpgaLoader.Formats/FpgaLoader.Formats.csproj" />
+    <Project Path="src/FpgaLoader.Jtag/FpgaLoader.Jtag.csproj" />
+    <Project Path="src/FpgaLoader.Memory/FpgaLoader.Memory.csproj" />
+    <Project Path="src/FpgaLoader.Transports.Usb/FpgaLoader.Transports.Usb.csproj" />
+    <Project Path="src/FpgaLoader.Transports.FtdiLegacy/FpgaLoader.Transports.FtdiLegacy.csproj" />
+    <Project Path="src/FpgaLoader.Transports.Network/FpgaLoader.Transports.Network.csproj" />
+    <Project Path="src/FpgaLoader.Transports.Simulated/FpgaLoader.Transports.Simulated.csproj" />
+    <Project Path="src/FpgaLoader.Devices/FpgaLoader.Devices.csproj" />
+    <Project Path="src/FpgaLoader.Commands/FpgaLoader.Commands.csproj" />
+    <Project Path="src/FpgaLoader.Cli/FpgaLoader.Cli.csproj" />
+    <Project Path="src/FpgaLoader.Cli.Compat/FpgaLoader.Cli.Compat.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FpgaLoader.Core.Tests/FpgaLoader.Core.Tests.csproj" />
+    <Project Path="tests/FpgaLoader.Host.Tests/FpgaLoader.Host.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,392 @@
+using FpgaLoader.Abstractions;
+using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Transports;
+
+namespace FpgaLoader.Transports.Usb;
+
+/// <summary>
+/// Clean-room FTDI AN_108 MPSSE clock divisor calculator and command packet encoder/decoder.
+/// </summary>
+public static class FtdiMpsseCodec
+{
+    /// <summary>MPSSE opcode: Clock Data Bytes Out on -ve edge, LSB first, no read.</summary>
+    public const byte CmdBytesOut = 0x19;
+    /// <summary>MPSSE opcode: Clock Data Bits Out on -ve edge, LSB first, no read.</summary>
+    public const byte CmdBitsOut = 0x1B;
+    /// <summary>MPSSE opcode: Clock Data Bytes Out/In, LSB first.</summary>
+    public const byte CmdBytesOutIn = 0x39;
+    /// <summary>MPSSE opcode: Clock Data Bits Out/In, LSB first.</summary>
+    public const byte CmdBitsOutIn = 0x3B;
+    /// <summary>MPSSE opcode: Clock Data to TMS pin (no read).</summary>
+    public const byte CmdTmsOut = 0x4B;
+    /// <summary>MPSSE opcode: Clock Data to TMS pin with read.</summary>
+    public const byte CmdTmsOutIn = 0x6B;
+    /// <summary>MPSSE opcode: Send Immediate (flush FTDI TX buffer back to host).</summary>
+    public const byte CmdSendImmediate = 0x87;
+
+    /// <summary>
+    /// Computes the FTDI MPSSE 16-bit clock divisor, rounding UP so actual TCK never exceeds <paramref name="requestedHz"/>.
+    /// Base clock is 60 MHz when <paramref name="divideBy5"/> is false, or 12 MHz when true.
+    /// </summary>
+    public static (ushort Divisor, uint ActualHz) ComputeDivisor(uint requestedHz, bool divideBy5 = false)
+    {
+        if (requestedHz == 0)
+            throw new ArgumentOutOfRangeException(nameof(requestedHz), "Clock frequency must be positive.");
+
+        ulong baseHalfHz = divideBy5 ? 6_000_000UL : 30_000_000UL;
+        if (requestedHz >= baseHalfHz)
+            return (0, (uint)baseHalfHz);
+
+        // TCK = baseHalfHz / (1 + divisor) <= requestedHz  =>  divisor >= ceil(baseHalfHz / requestedHz) - 1
+        ulong ceilRatio = (baseHalfHz + requestedHz - 1) / requestedHz;
+        ulong divisor = Math.Clamp(ceilRatio - 1, 0, ushort.MaxValue);
+        uint actual = (uint)(baseHalfHz / (1 + divisor));
+        return ((ushort)divisor, actual);
+    }
+
+    /// <summary>Builds MPSSE initialization sequence (loopback off, clock divisor, low-byte direction/value).</summary>
+    public static byte[] BuildInitSequence(ushort divisor, bool divideBy5, byte lowValue = 0x08, byte lowDirection = 0x0B) =>
+    [
+        (byte)(divideBy5 ? 0x8B : 0x8A), // Divide by 5 enable/disable
+        0x97,                           // Disable adaptive clocking
+        0x8D,                           // Disable 3-phase clocking
+        0x85,                           // Loopback off
+        0x86, (byte)(divisor & 0xFF), (byte)(divisor >> 8),
+        0x80, lowValue, lowDirection,
+    ];
+
+    /// <summary>Encodes a <see cref="JtagBatch"/> into a contiguous FTDI MPSSE command byte stream.</summary>
+    public static (byte[] Commands, int ExpectedReadBytes) EncodeBatch(JtagBatch batch)
+    {
+        var cmd = new List<byte>();
+        int expectedRx = 0;
+        var buf = batch.TdiAndTmsBuffer.Span;
+
+        foreach (var op in batch.Ops)
+        {
+            switch (op.Kind)
+            {
+                case JtagOpKind.StateMove:
+                    EncodeTmsBits(cmd, buf[op.TdiOffset..], op.BitCount, tdiLevel: false);
+                    break;
+
+                case JtagOpKind.IdleClocks:
+                    int remainingIdle = op.BitCount;
+                    while (remainingIdle > 0)
+                    {
+                        int chunk = Math.Min(remainingIdle, 7);
+                        cmd.Add(CmdTmsOut);
+                        cmd.Add((byte)(chunk - 1));
+                        cmd.Add(0x00); // TMS=0 keeps Run-Test/Idle
+                        remainingIdle -= chunk;
+                    }
+                    break;
+
+                case JtagOpKind.ShiftBits when op.BitCount > 0:
+                    int mainBits = op.ExitShiftOnLastBit ? op.BitCount - 1 : op.BitCount;
+                    if (mainBits > 0)
+                    {
+                        int fullBytes = mainBits / 8;
+                        int remBits = mainBits % 8;
+                        if (fullBytes > 0)
+                        {
+                            // Chunk full bytes up to 65536 per MPSSE command
+                            int bytePos = 0;
+                            while (bytePos < fullBytes)
+                            {
+                                int chunkBytes = Math.Min(65536, fullBytes - bytePos);
+                                ushort lenMinus1 = (ushort)(chunkBytes - 1);
+                                cmd.Add(op.CaptureTdo ? CmdBytesOutIn : CmdBytesOut);
+                                cmd.Add((byte)(lenMinus1 & 0xFF));
+                                cmd.Add((byte)(lenMinus1 >> 8));
+                                for (int i = 0; i < chunkBytes; i++)
+                                    cmd.Add(buf[op.TdiOffset + bytePos + i]);
+                                if (op.CaptureTdo) expectedRx += chunkBytes;
+                                bytePos += chunkBytes;
+                            }
+                        }
+                        if (remBits > 0)
+                        {
+                            cmd.Add(op.CaptureTdo ? CmdBitsOutIn : CmdBitsOut);
+                            cmd.Add((byte)(remBits - 1));
+                            cmd.Add(buf[op.TdiOffset + fullBytes]);
+                            if (op.CaptureTdo) expectedRx += 1;
+                        }
+                    }
+
+                    if (op.ExitShiftOnLastBit)
+                    {
+                        int lastBitIdx = op.BitCount - 1;
+                        bool lastTdi = ((buf[op.TdiOffset + (lastBitIdx >> 3)] >> (lastBitIdx & 7)) & 1) != 0;
+                        cmd.Add(op.CaptureTdo ? CmdTmsOutIn : CmdTmsOut);
+                        cmd.Add(0x00); // 1 bit
+                        cmd.Add((byte)(0x01 | (lastTdi ? 0x80 : 0x00))); // TMS=1, TDI=bit 7
+                        if (op.CaptureTdo) expectedRx += 1;
+                    }
+                    break;
+            }
+        }
+
+        if (expectedRx > 0)
+            cmd.Add(CmdSendImmediate);
+        return (cmd.ToArray(), expectedRx);
+    }
+
+    private static void EncodeTmsBits(List<byte> cmd, ReadOnlySpan<byte> tmsBytes, int bitCount, bool tdiLevel)
+    {
+        int bitPos = 0;
+        while (bitPos < bitCount)
+        {
+            int chunk = Math.Min(7, bitCount - bitPos);
+            byte packed = (byte)(tdiLevel ? 0x80 : 0x00);
+            for (int i = 0; i < chunk; i++)
+            {
+                int idx = bitPos + i;
+                bool tms = ((tmsBytes[idx >> 3] >> (idx & 7)) & 1) != 0;
+                if (tms) packed |= (byte)(1 << i);
+            }
+            cmd.Add(CmdTmsOut);
+            cmd.Add((byte)(chunk - 1));
+            cmd.Add(packed);
+            bitPos += chunk;
+        }
+    }
+}
+
+/// <summary>
+/// FTDI MPSSE batched JTAG transport running directly over <see cref="IUsbEndpointIo"/> / <c>libusb-1.0</c>.
+/// </summary>
+public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
+{
+    private readonly IUsbEndpointIo usb;
+    private readonly ushort wIndex;
+    private readonly byte epIn;
+    private readonly byte epOut;
+
+    /// <inheritdoc />
+    public AdapterCapabilities Capabilities { get; }
+
+    /// <inheritdoc />
+    public TapState CurrentState { get; private set; } = TapState.TestLogicReset;
+
+    /// <summary>Initializes an FTDI MPSSE USB transport around an open <see cref="IUsbEndpointIo"/>.</summary>
+    public FtdiMpsseUsbTransport(
+        IUsbEndpointIo usb,
+        string adapterName = "ftdi-libusb",
+        int channel = 1,
+        byte epIn = 0x81,
+        byte epOut = 0x02)
+    {
+        this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
+        wIndex = (ushort)Math.Clamp(channel, 1, 4);
+        this.epIn = epIn;
+        this.epOut = epOut;
+        Capabilities = new AdapterCapabilities(
+            AdapterName: adapterName,
+            TransportKind: "libusb-mpsse",
+            SupportsJtag: true,
+            SupportsDirectSpi: true,
+            SupportsDfu: false,
+            SupportsBatchedScans: true,
+            MinClockHz: 1_000,
+            MaxClockHz: 30_000_000,
+            Qualification: QualificationLevel.ModelVerified);
+    }
+
+    /// <summary>Resets FTDI interface and enables MPSSE mode (AN_108).</summary>
+    public async ValueTask<CommandResult<Unit>> InitializeAsync(uint clockHz, CancellationToken cancellationToken)
+    {
+        // Reset SIO, purge RX/TX, set latency timer to 1ms, enable MPSSE bitmode (0x02)
+        var r1 = await usb.ControlTransferAsync(0x40, 0x00, 0x0000, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
+        if (r1.IsFailure) return CommandResult<Unit>.Fail(r1.Error!);
+        var r2 = await usb.ControlTransferAsync(0x40, 0x09, 0x0001, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
+        if (r2.IsFailure) return CommandResult<Unit>.Fail(r2.Error!);
+        var r3 = await usb.ControlTransferAsync(0x40, 0x0B, 0x0200, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
+        if (r3.IsFailure) return CommandResult<Unit>.Fail(r3.Error!);
+
+        var (div, _) = FtdiMpsseCodec.ComputeDivisor(clockHz);
+        byte[] init = FtdiMpsseCodec.BuildInitSequence(div, divideBy5: false);
+        var wr = await usb.BulkWriteAsync(epOut, init, 2000, cancellationToken).ConfigureAwait(false);
+        return wr.IsFailure ? CommandResult<Unit>.Fail(wr.Error!) : CommandResult<Unit>.Ok(Unit.Value);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
+    {
+        var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
+        byte[] cmd = [0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)];
+        var wr = await usb.BulkWriteAsync(epOut, cmd, 2000, cancellationToken).ConfigureAwait(false);
+        return wr.IsFailure ? CommandResult<uint>.Fail(wr.Error!) : CommandResult<uint>.Ok(actual);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<CommandResult<Unit>> ResetToIdleAsync(CancellationToken cancellationToken)
+    {
+        var batch = new FpgaLoader.Jtag.JtagBatchBuilder(CurrentState).ResetToIdle().Build();
+        var res = await ExecuteBatchAsync(batch, cancellationToken).ConfigureAwait(false);
+        if (res.IsFailure) return CommandResult<Unit>.Fail(res.Error!);
+        CurrentState = TapState.RunTestIdle;
+        return CommandResult<Unit>.Ok(Unit.Value);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
+    {
+        var (commands, expectedRx) = FtdiMpsseCodec.EncodeBatch(batch);
+        if (commands.Length > 0)
+        {
+            var wr = await usb.BulkWriteAsync(epOut, commands, 5000, cancellationToken).ConfigureAwait(false);
+            if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+        }
+
+        byte[] rawRx = [];
+        if (expectedRx > 0)
+        {
+            var collected = new List<byte>(expectedRx);
+            while (collected.Count < expectedRx)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                // FTDI bulk IN packets include a 2-byte modem status header
+                var rd = await usb.BulkReadAsync(epIn, Math.Max(64, expectedRx - collected.Count + 2), 5000, cancellationToken).ConfigureAwait(false);
+                if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
+                if (rd.Value!.Length > 2)
+                    collected.AddRange(rd.Value.AsSpan(2));
+            }
+            rawRx = collected.Take(expectedRx).ToArray();
+        }
+
+        // Update tracked state to the last op's destination
+        if (batch.Ops.Count > 0)
+        {
+            var last = batch.Ops[^1];
+            CurrentState = last.Kind switch
+            {
+                JtagOpKind.ShiftBits when last.ExitShiftOnLastBit =>
+                    last.TargetState == TapState.ShiftIr ? TapState.Exit1Ir : TapState.Exit1Dr,
+                _ => last.TargetState,
+            };
+        }
+
+        byte[] unpacked = UnpackTdo(batch, rawRx);
+        return CommandResult<JtagBatchResult>.Ok(new JtagBatchResult(unpacked));
+    }
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => usb.DisposeAsync();
+
+    private static byte[] UnpackTdo(JtagBatch batch, ReadOnlySpan<byte> rawRx)
+    {
+        if (batch.ExpectedTdoBufferLength == 0)
+            return [];
+        byte[] dst = new byte[batch.ExpectedTdoBufferLength];
+        int rxPos = 0;
+
+        foreach (var op in batch.Ops)
+        {
+            if (op.Kind != JtagOpKind.ShiftBits || !op.CaptureTdo || op.BitCount == 0)
+                continue;
+
+            int mainBits = op.ExitShiftOnLastBit ? op.BitCount - 1 : op.BitCount;
+            int fullBytes = mainBits / 8;
+            int remBits = mainBits % 8;
+
+            if (fullBytes > 0 && rxPos + fullBytes <= rawRx.Length)
+            {
+                rawRx.Slice(rxPos, fullBytes).CopyTo(dst.AsSpan(op.TdoOffset));
+                rxPos += fullBytes;
+            }
+            if (remBits > 0 && rxPos < rawRx.Length)
+            {
+                // MPSSE shifts partial bits into MSB side of the returned byte
+                byte shifted = (byte)(rawRx[rxPos++] >> (8 - remBits));
+                dst[op.TdoOffset + fullBytes] = shifted;
+            }
+            if (op.ExitShiftOnLastBit && rxPos < rawRx.Length)
+            {
+                // TMS read shifts TDO into bit 7 of the returned byte
+                bool lastTdo = (rawRx[rxPos++] & 0x80) != 0;
+                if (lastTdo)
+                {
+                    int bitIdx = op.BitCount - 1;
+                    dst[op.TdoOffset + (bitIdx >> 3)] |= (byte)(1 << (bitIdx & 7));
+                }
+            }
+        }
+        return dst;
+    }
+}
+
+/// <summary>Direct SPI master over FTDI MPSSE (<c>0x11</c>/<c>0x31</c> + GPIOL CS pin).</summary>
+public sealed class FtdiMpsseSpiTransport : ISpiTransport
+{
+    private readonly IUsbEndpointIo usb;
+    private readonly byte epIn;
+    private readonly byte epOut;
+
+    /// <inheritdoc />
+    public AdapterCapabilities Capabilities { get; }
+
+    /// <summary>Creates a direct FTDI MPSSE SPI transport.</summary>
+    public FtdiMpsseSpiTransport(IUsbEndpointIo usb, string adapterName = "ftdi-spi", byte epIn = 0x81, byte epOut = 0x02)
+    {
+        this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
+        this.epIn = epIn;
+        this.epOut = epOut;
+        Capabilities = new AdapterCapabilities(adapterName, "libusb-mpsse-spi", false, true, false, true, 1_000, 30_000_000, QualificationLevel.ModelVerified);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
+    {
+        var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
+        byte[] cmd = [0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)];
+        var wr = await usb.BulkWriteAsync(epOut, cmd, 2000, cancellationToken).ConfigureAwait(false);
+        return wr.IsFailure ? CommandResult<uint>.Fail(wr.Error!) : CommandResult<uint>.Ok(actual);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<CommandResult<byte[]>> TransferAsync(
+        ReadOnlyMemory<byte> tx, int rxLen, SpiTransferMode mode = SpiTransferMode.Single, CancellationToken cancellationToken = default)
+    {
+        if (mode != SpiTransferMode.Single)
+            return CommandResult<byte[]>.Fail(CommandError.Validation("spi_mode_unsupported", "FTDI MPSSE SPI supports single-bit mode."));
+
+        var cmd = new List<byte> { 0x80, 0x00, 0x0B }; // Assert CS low
+        if (tx.Length > 0)
+        {
+            ushort lenMinus1 = (ushort)(tx.Length - 1);
+            cmd.Add(0x11); // Out bytes MSB-first -ve edge
+            cmd.Add((byte)(lenMinus1 & 0xFF));
+            cmd.Add((byte)(lenMinus1 >> 8));
+            cmd.AddRange(tx.Span);
+        }
+        if (rxLen > 0)
+        {
+            ushort lenMinus1 = (ushort)(rxLen - 1);
+            cmd.Add(0x20); // In bytes MSB-first +ve edge
+            cmd.Add((byte)(lenMinus1 & 0xFF));
+            cmd.Add((byte)(lenMinus1 >> 8));
+        }
+        cmd.AddRange([0x80, 0x08, 0x0B]); // Deassert CS high
+        if (rxLen > 0) cmd.Add(FtdiMpsseCodec.CmdSendImmediate);
+
+        var wr = await usb.BulkWriteAsync(epOut, cmd.ToArray(), 5000, cancellationToken).ConfigureAwait(false);
+        if (wr.IsFailure) return CommandResult<byte[]>.Fail(wr.Error!);
+
+        if (rxLen == 0)
+            return CommandResult<byte[]>.Ok([]);
+
+        var collected = new List<byte>(rxLen);
+        while (collected.Count < rxLen)
+        {
+            var rd = await usb.BulkReadAsync(epIn, Math.Max(64, rxLen - collected.Count + 2), 5000, cancellationToken).ConfigureAwait(false);
+            if (rd.IsFailure) return CommandResult<byte[]>.Fail(rd.Error!);
+            if (rd.Value!.Length > 2)
+                collected.AddRange(rd.Value.AsSpan(2));
+        }
+        return CommandResult<byte[]>.Ok(collected.Take(rxLen).ToArray());
+    }
+
+    /// <inheritdoc />
+    public ValueTask DisposeAsync() => usb.DisposeAsync();
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\catalog\*.json" LinkBase="catalog" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

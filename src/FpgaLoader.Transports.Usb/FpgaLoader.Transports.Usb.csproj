@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Jtag\FpgaLoader.Jtag.csproj" />
+  </ItemGroup>
+</Project>

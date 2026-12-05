@@ -1,0 +1,105 @@
+[DOCUMENT]
+TITLE: FPGALoader Universal Programmer Requirements
+
+[REQUIREMENT]
+UID: FPL-001
+STATUS: Draft
+TITLE: Shared typed commands and exclusive adapter ownership
+STATEMENT: >>>
+All modern CLI, compatibility CLI, JSON, and MCP surfaces shall invoke shared
+typed commands registered once in CommandRegistry. Concurrent hardware operations
+targeting the same adapter identity shall serialize via AdapterSessionPool while
+independent adapters may run concurrently.
+<<<
+
+[REQUIREMENT]
+UID: FPL-002
+STATUS: Draft
+TITLE: Railroad execution and unknown-outcome recovery
+STATEMENT: >>>
+Every command shall compose validation, authorization, planning, and execution
+using railroad short-circuiting so failed validation or authorization causes zero
+hardware side effects. Any transport timeout or error after a hardware write or
+erase instruction has been issued shall report OutcomeUnknown with affected range
+and recovery guidance and shall never automatically replay the write.
+<<<
+
+[REQUIREMENT]
+UID: FPL-003
+STATUS: Draft
+TITLE: Declarative hardware catalog integrity
+STATEMENT: >>>
+Cables, FPGA parts, development boards, and SPI flash quirks shall be defined in
+declarative JSON catalogs compiled into immutable lookups, supporting runtime
+JSON overlays and strict referential-integrity validation.
+<<<
+
+[REQUIREMENT]
+UID: FPL-004
+STATUS: Draft
+TITLE: Bounded offline format parsing and decompression
+STATEMENT: >>>
+All bitstream, programming container, SVF, and BSDL parsers shall validate
+headers, record bounds, checksums/CRCs, and maximum decompressed sizes before
+opening any physical adapter.
+<<<
+
+[REQUIREMENT]
+UID: FPL-005
+STATUS: Draft
+TITLE: Deterministic 16-state JTAG FSM and multi-TAP batching
+STATEMENT: >>>
+The JTAG engine shall model all 16 IEEE 1149.1 TAP states, support batched scan
+compilation, discover mixed IDCODE/BYPASS chains, validate declared Capture-IR
+boundaries, and wrap selected IR/DR scans in neighbor BYPASS bits.
+<<<
+
+[REQUIREMENT]
+UID: FPL-006
+STATUS: Draft
+TITLE: Validated SVF playback and logical trace recording
+STATEMENT: >>>
+SVF playback shall compile and validate supported instructions offline before
+adapter access, report the exact failing SVF line on masked TDO mismatch, and
+emit version-1 JSONL logical traces with SHA-256 digests for bulk payloads.
+<<<
+
+[REQUIREMENT]
+UID: FPL-007
+STATUS: Draft
+TITLE: JEDEC/SFDP SPI and CFI BPI flash engine
+STATEMENT: >>>
+Non-volatile flash programming shall discover geometry via JEDEC 0x9F and
+JESD216 SFDP (with catalog quirk overlays) or CFI, validate image bounds, compute
+minimal sector erase windows, support dump/verify/protection operations, and
+require explicit persistent-write authorization.
+<<<
+
+[REQUIREMENT]
+UID: FPL-008
+STATUS: Draft
+TITLE: Pluggable unified USB, legacy FTDI, network, and simulated transports
+STATEMENT: >>>
+The transport layer shall provide a primary libusb-1.0/hidapi substrate, an
+optional libftdi parity backend, async TCP XVC and Remote Bitbang transports,
+and a deterministic fault-injectable simulated transport behind shared contracts.
+<<<
+
+[REQUIREMENT]
+UID: FPL-009
+STATUS: Draft
+TITLE: Dual CLI and stdio MCP parity with server-owned security
+STATEMENT: >>>
+Both the modern CLI and openFPGALoader-compatible flag CLI shall translate onto
+identical command requests, and the stdio MCP server shall enforce startup
+write-authorization policies without accepting arbitrary native paths or raw code.
+<<<
+
+[REQUIREMENT]
+UID: FPL-010
+STATUS: Draft
+TITLE: Explicit per-profile qualification tracking
+STATEMENT: >>>
+Each target family and operation shall declare an explicit QualificationLevel
+and prevent unsupported capability invocations during offline planning.
+<<<

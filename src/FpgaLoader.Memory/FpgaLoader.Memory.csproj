@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Formats\FpgaLoader.Formats.csproj" />
+  </ItemGroup>
+</Project>

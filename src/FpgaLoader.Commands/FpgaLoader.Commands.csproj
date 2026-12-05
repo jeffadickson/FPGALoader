@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Formats\FpgaLoader.Formats.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Jtag\FpgaLoader.Jtag.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Memory\FpgaLoader.Memory.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Devices\FpgaLoader.Devices.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Transports.Usb\FpgaLoader.Transports.Usb.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Transports.FtdiLegacy\FpgaLoader.Transports.FtdiLegacy.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Transports.Network\FpgaLoader.Transports.Network.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Transports.Simulated\FpgaLoader.Transports.Simulated.csproj" />
+  </ItemGroup>
+</Project>
