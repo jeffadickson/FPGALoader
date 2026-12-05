@@ -1,0 +1,135 @@
+using FpgaLoader.Abstractions;
+using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Devices;
+using FpgaLoader.Catalog;
+using RailwayForge;
+
+namespace FpgaLoader.Core.Tests;
+
+public sealed class RailwayForgeIntegrationTests
+{
+    [Fact]
+    public async Task CommandResult_SyncAndAsyncCombinators_ShortCircuitAndPreserveOutcomeUnknown()
+    {
+        bool sideEffectOnOkRan = false;
+        CommandError? tappedError = null;
+        bool downstreamExecuted = false;
+
+        // Happy path sync chain
+        int okOut = CommandResult<int>.Ok(10)
+            .Ensure(v => v > 0, CommandError.Validation("non_positive", "Must be positive."))
+            .Map(v => v * 2)
+            .Bind(v => CommandResult<int>.Ok(v + 5))
+            .Tap(v => sideEffectOnOkRan = v == 25)
+            .Match(v => v, _ => -1);
+
+        Assert.Equal(25, okOut);
+        Assert.True(sideEffectOnOkRan);
+
+        // Failure short-circuits and preserves OutcomeUnknown + RecoveryReport
+        var recovery = new RecoveryReport("flash.write", 0x1000, 256, 0x1000, "Inspect sector before retry.");
+        var ambiguous = CommandResult<int>.Fail(CommandError.UnknownOutcome("flash_program_ambiguous", "Write timed out.", recovery));
+
+        var shortCircuited = ambiguous
+            .Ensure(_ =>
+            {
+                downstreamExecuted = true;
+                return false;
+            }, CommandError.Validation("should_not_run", "Should not run."))
+            .Map(v =>
+            {
+                downstreamExecuted = true;
+                return v + 1;
+            })
+            .Bind(v =>
+            {
+                downstreamExecuted = true;
+                return CommandResult<string>.Ok(v.ToString());
+            })
+            .TapError(err => tappedError = err)
+            .MapError(err => err with { Phase = "reconcile" });
+
+        Assert.False(downstreamExecuted);
+        Assert.NotNull(tappedError);
+        Assert.True(shortCircuited.IsFailure);
+        Assert.True(shortCircuited.Error!.OutcomeUnknown);
+        Assert.Equal("flash_program_ambiguous", shortCircuited.Error.Code);
+        Assert.Equal("reconcile", shortCircuited.Error.Phase);
+        Assert.Equal(recovery, shortCircuited.Error.Recovery);
+
+        // Recover & OrElse
+        Assert.Equal("fallback", shortCircuited.Recover(_ => "fallback"));
+        var recovered = ambiguous.OrElse(err => CommandResult<int>.Ok(err.OutcomeUnknown ? 777 : 0));
+        Assert.True(recovered.IsSuccess);
+        Assert.Equal(777, recovered.Value);
+
+        // Task<CommandResult<T>> combinators
+        bool taskDownstream = false;
+        var taskOk = await Task.FromResult(CommandResult<int>.Ok(4))
+            .EnsureAsync(v => v % 2 == 0, CommandError.Validation("odd", "Odd."))
+            .MapAsync(v => v * 3)
+            .BindAsync(v => Task.FromResult(CommandResult<int>.Ok(v + 1)))
+            .TapAsync(_ => Task.CompletedTask);
+        Assert.True(taskOk.IsSuccess);
+        Assert.Equal(13, taskOk.Value);
+
+        var taskFail = await Task.FromResult(CommandResult<int>.Ok(3))
+            .EnsureAsync(v => v % 2 == 0, v => CommandError.Validation("odd", $"Expected even, got {v}."))
+            .MapAsync(v =>
+            {
+                taskDownstream = true;
+                return v * 10;
+            });
+        Assert.False(taskDownstream);
+        Assert.True(taskFail.IsFailure);
+        Assert.Equal("odd", taskFail.Error!.Code);
+
+        // ValueTask<CommandResult<T>> combinators
+        bool vtDownstream = false;
+        var vtOk = await ValueTask.FromResult(CommandResult<int>.Ok(6))
+            .EnsureAsync(v => v > 0, CommandError.Validation("neg", "Neg."))
+            .BindAsync(v => ValueTask.FromResult(CommandResult<string>.Ok($"v={v}")))
+            .MapAsync(s => s.ToUpperInvariant());
+        Assert.True(vtOk.IsSuccess);
+        Assert.Equal("V=6", vtOk.Value);
+
+        var vtFail = await ValueTask.FromResult(CommandResult<int>.Fail("boom", "Boom"))
+            .BindAsync(v =>
+            {
+                vtDownstream = true;
+                return ValueTask.FromResult(CommandResult<int>.Ok(v));
+            });
+        Assert.False(vtDownstream);
+        Assert.True(vtFail.IsFailure);
+        Assert.Equal("boom", vtFail.Error!.Code);
+    }
+
+    [Fact]
+    public void HardwareCatalog_ValidateAllIntegrity_AccumulatesAllBrokenReferences()
+    {
+        var cables = new[]
+        {
+            new CableDescriptor("bad_clk_cable", "Bad Clock Cable", "ftdi-mpsse", 0x0403, 0x6010, "A", 50_000_000, 1_000_000, true, false, false, null, QualificationLevel.Experimental),
+        };
+        var parts = new[]
+        {
+            new PartDescriptor("bad_ir_part", "Bad", "bad", 0x12345678, 0x0FFFFFFF, 1, DeviceCapabilities.None, null, QualificationLevel.Experimental),
+        };
+        var boards = new[]
+        {
+            new BoardDescriptor("broken_board", "Broken Board", "missing_part", "missing_cable", null, null, null, false, QualificationLevel.Experimental),
+        };
+
+        var brokenCatalog = new HardwareCatalog(cables, parts, boards, []);
+        Result<IReadOnlyList<CommandError>> validation = brokenCatalog.ValidateAllIntegrity();
+
+        Assert.True(validation.TryGetError(out var errors));
+        Assert.Equal(4, errors!.Count);
+        Assert.Contains(errors, e => e.Code == "invalid_cable_clock");
+        Assert.Contains(errors, e => e.Code == "invalid_part");
+        Assert.Contains(errors, e => e.Code == "missing_board_part");
+        Assert.Contains(errors, e => e.Code == "missing_board_cable");
+
+        Assert.True(HardwareCatalog.Default.ValidateAllIntegrity().IsOk);
+    }
+}

@@ -4,9 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj" />
-    <ProjectReference Include="..\..\external\RailwayForge\src\RailwayForge.Analyzers\RailwayForge.Analyzers.csproj"
-                      OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
     <ProjectReference Include="..\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
     <ProjectReference Include="..\FpgaLoader.Formats\FpgaLoader.Formats.csproj" />

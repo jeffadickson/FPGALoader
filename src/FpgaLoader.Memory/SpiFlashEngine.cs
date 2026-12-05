@@ -3,6 +3,8 @@ using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Catalog;
+using RailwayForge;
+using Unit = FpgaLoader.Abstractions.Commands.Unit;
 
 namespace FpgaLoader.Memory;
 
@@ -60,62 +62,56 @@ public sealed class SpiFlashEngine
     }
 
     /// <summary>Probes JEDEC ID, optional JESD216 SFDP table, and status register read-only.</summary>
-    public async ValueTask<CommandResult<SpiFlashGeometry>> DetectAsync(CancellationToken cancellationToken)
-    {
-        var jedecRes = await spi.TransferAsync(new byte[] { CmdReadJedecId }, 3, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-        if (jedecRes.IsFailure)
-            return CommandResult<SpiFlashGeometry>.Fail(jedecRes.Error!);
+    public ValueTask<CommandResult<SpiFlashGeometry>> DetectAsync(CancellationToken cancellationToken) =>
+        spi.TransferAsync(new byte[] { CmdReadJedecId }, 3, SpiTransferMode.Single, cancellationToken)
+            .EnsureAsync(
+                id => id.Length >= 3
+                      && !(id[0] == 0xFF && id[1] == 0xFF && id[2] == 0xFF)
+                      && !(id[0] == 0x00 && id[1] == 0x00 && id[2] == 0x00),
+                CommandError.Execution("no_spi_flash",
+                    "No SPI flash responded to JEDEC 0x9F probe (received all 0xFF/0x00)."))
+            .BindAsync(async id =>
+            {
+                byte mfg = id[0];
+                byte type = id[1];
+                byte cap = id[2];
+                ushort typeCap = (ushort)((type << 8) | cap);
 
-        byte[] id = jedecRes.Value!;
-        if (id.Length < 3 || (id[0] == 0xFF && id[1] == 0xFF && id[2] == 0xFF) || (id[0] == 0x00 && id[1] == 0x00 && id[2] == 0x00))
-        {
-            return CommandResult<SpiFlashGeometry>.Fail(CommandError.Execution("no_spi_flash",
-                "No SPI flash responded to JEDEC 0x9F probe (received all 0xFF/0x00)."));
-        }
+                var quirk = catalog.FindFlashQuirk(mfg, typeCap);
+                byte sr = (await spi.TransferAsync(new byte[] { CmdReadStatus1 }, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false))
+                    .Map(rx => rx.Length >= 1 ? rx[0] : (byte)0)
+                    .Recover((byte)0);
 
-        byte mfg = id[0];
-        byte type = id[1];
-        byte cap = id[2];
-        ushort typeCap = (ushort)((type << 8) | cap);
+                // Try JESD216 SFDP (0x5A + 3-byte addr 0x000000 + 1 dummy byte)
+                SfdpParameters? sfdp = (await spi.TransferAsync(new byte[] { CmdReadSfdp, 0x00, 0x00, 0x00, 0x00 }, 256, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false))
+                    .Bind(buf => SfdpParser.Parse(buf))
+                    .Map(p => (SfdpParameters?)p)
+                    .Recover((SfdpParameters?)null);
 
-        var quirk = catalog.FindFlashQuirk(mfg, typeCap);
-        var srRes = await spi.TransferAsync(new byte[] { CmdReadStatus1 }, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-        byte sr = srRes.IsSuccess && srRes.Value!.Length >= 1 ? srRes.Value[0] : (byte)0;
+                long sizeBytes = quirk?.OverrideSizeBytes
+                    ?? sfdp?.SizeBytes
+                    ?? InferSizeFromJedecCapacity(cap);
 
-        // Try JESD216 SFDP (0x5A + 3-byte addr 0x000000 + 1 dummy byte)
-        SfdpParameters? sfdp = null;
-        var sfdpHdr = await spi.TransferAsync(new byte[] { CmdReadSfdp, 0x00, 0x00, 0x00, 0x00 }, 256, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-        if (sfdpHdr.IsSuccess)
-        {
-            var parsedSfdp = SfdpParser.Parse(sfdpHdr.Value!);
-            if (parsedSfdp.IsSuccess)
-                sfdp = parsedSfdp.Value;
-        }
+                int pageSize = quirk?.PageSizeBytes ?? sfdp?.PageSizeBytes ?? 256;
+                int sectorSize = quirk?.SectorSizeBytes ?? (sfdp?.EraseTypes.FirstOrDefault()?.SizeBytes ?? 4096);
+                byte sectorOpcode = sfdp?.EraseTypes.FirstOrDefault(e => e.SizeBytes == sectorSize)?.Opcode ?? (byte)0x20;
+                bool supports4B = quirk?.Supports4ByteAddressing ?? (sfdp?.Supports4ByteAddressing ?? (sizeBytes > 16 * 1024 * 1024));
 
-        long sizeBytes = quirk?.OverrideSizeBytes
-            ?? sfdp?.SizeBytes
-            ?? InferSizeFromJedecCapacity(cap);
-
-        int pageSize = quirk?.PageSizeBytes ?? sfdp?.PageSizeBytes ?? 256;
-        int sectorSize = quirk?.SectorSizeBytes ?? (sfdp?.EraseTypes.FirstOrDefault()?.SizeBytes ?? 4096);
-        byte sectorOpcode = sfdp?.EraseTypes.FirstOrDefault(e => e.SizeBytes == sectorSize)?.Opcode ?? (byte)0x20;
-        bool supports4B = quirk?.Supports4ByteAddressing ?? (sfdp?.Supports4ByteAddressing ?? (sizeBytes > 16 * 1024 * 1024));
-
-        return CommandResult<SpiFlashGeometry>.Ok(new SpiFlashGeometry(
-            ManufacturerId: mfg,
-            MemoryType: type,
-            CapacityCode: cap,
-            VendorName: quirk?.VendorName ?? $"JEDEC 0x{mfg:X2}",
-            ModelName: quirk?.ModelName ?? $"0x{typeCap:X4}",
-            SizeBytes: sizeBytes,
-            PageSizeBytes: pageSize,
-            SectorSizeBytes: sectorSize,
-            SectorEraseOpcode: sectorOpcode,
-            RequiresGlobalBlockUnlock: quirk?.RequiresGlobalBlockUnlock ?? false,
-            Supports4ByteAddressing: supports4B,
-            SfdpDiscovered: sfdp is not null,
-            StatusRegister: sr));
-    }
+                return CommandResult<SpiFlashGeometry>.Ok(new SpiFlashGeometry(
+                    ManufacturerId: mfg,
+                    MemoryType: type,
+                    CapacityCode: cap,
+                    VendorName: quirk?.VendorName ?? $"JEDEC 0x{mfg:X2}",
+                    ModelName: quirk?.ModelName ?? $"0x{typeCap:X4}",
+                    SizeBytes: sizeBytes,
+                    PageSizeBytes: pageSize,
+                    SectorSizeBytes: sectorSize,
+                    SectorEraseOpcode: sectorOpcode,
+                    RequiresGlobalBlockUnlock: quirk?.RequiresGlobalBlockUnlock ?? false,
+                    Supports4ByteAddressing: supports4B,
+                    SfdpDiscovered: sfdp is not null,
+                    StatusRegister: sr));
+            });
 
     /// <summary>Computes minimal sector erase and page program plan, validating bounds before any write.</summary>
     public static CommandResult<SpiFlashWritePlan> PlanWrite(
@@ -124,31 +120,32 @@ public sealed class SpiFlashEngine
         long payloadBytes,
         bool bulkErase)
     {
-        if (offset < 0 || payloadBytes <= 0)
-            return CommandResult<SpiFlashWritePlan>.Fail(CommandError.Validation("invalid_flash_range", "Flash offset must be >= 0 and length > 0."));
-        if (offset + payloadBytes > geometry.SizeBytes)
-        {
-            return CommandResult<SpiFlashWritePlan>.Fail(CommandError.Validation("flash_range_overflow",
-                $"Range [0x{offset:X}, 0x{offset + payloadBytes:X}) exceeds flash size {geometry.SizeBytes} bytes."));
-        }
-        if (geometry.SizeBytes > 16 * 1024 * 1024 && !geometry.Supports4ByteAddressing)
-        {
-            return CommandResult<SpiFlashWritePlan>.Fail(CommandError.Validation("flash_4byte_unsupported",
-                $"Flash exceeds 16 MiB ({geometry.SizeBytes} bytes) but does not declare 4-byte addressing."));
-        }
+        Result<SpiFlashWritePlan, CommandError> res = new Result<SpiFlashGeometry, CommandError>(geometry)
+            .Ensure(_ => offset >= 0 && payloadBytes > 0,
+                CommandError.Validation("invalid_flash_range", "Flash offset must be >= 0 and length > 0."))
+            .Ensure(g => offset + payloadBytes <= g.SizeBytes,
+                g => CommandError.Validation("flash_range_overflow",
+                    $"Range [0x{offset:X}, 0x{offset + payloadBytes:X}) exceeds flash size {g.SizeBytes} bytes."))
+            .Ensure(g => !(g.SizeBytes > 16 * 1024 * 1024 && !g.Supports4ByteAddressing),
+                g => CommandError.Validation("flash_4byte_unsupported",
+                    $"Flash exceeds 16 MiB ({g.SizeBytes} bytes) but does not declare 4-byte addressing."))
+            .Map(g =>
+            {
+                var erases = new List<(long Address, int SizeBytes, byte Opcode)>();
+                if (!bulkErase)
+                {
+                    long sectorSize = g.SectorSizeBytes;
+                    long firstSector = (offset / sectorSize) * sectorSize;
+                    long end = offset + payloadBytes;
+                    for (long addr = firstSector; addr < end; addr += sectorSize)
+                        erases.Add((addr, (int)sectorSize, g.SectorEraseOpcode));
+                }
 
-        var erases = new List<(long Address, int SizeBytes, byte Opcode)>();
-        if (!bulkErase)
-        {
-            long sectorSize = geometry.SectorSizeBytes;
-            long firstSector = (offset / sectorSize) * sectorSize;
-            long end = offset + payloadBytes;
-            for (long addr = firstSector; addr < end; addr += sectorSize)
-                erases.Add((addr, (int)sectorSize, geometry.SectorEraseOpcode));
-        }
+                int pages = (int)((payloadBytes + g.PageSizeBytes - 1) / g.PageSizeBytes);
+                return new SpiFlashWritePlan(offset, payloadBytes, bulkErase, erases, pages);
+            });
 
-        int pages = (int)((payloadBytes + geometry.PageSizeBytes - 1) / geometry.PageSizeBytes);
-        return CommandResult<SpiFlashWritePlan>.Ok(new SpiFlashWritePlan(offset, payloadBytes, bulkErase, erases, pages));
+        return CommandResult<SpiFlashWritePlan>.FromRailwayResult(res);
     }
 
     /// <summary>Reads <paramref name="length"/> bytes from flash starting at <paramref name="offset"/>.</summary>
@@ -251,7 +248,7 @@ public sealed class SpiFlashEngine
     }
 
     /// <summary>Erases, programs, and optionally verifies <paramref name="payload"/> in flash (FPL-002, FPL-007).</summary>
-    public async ValueTask<CommandResult<Unit>> WriteAndVerifyAsync(
+    public ValueTask<CommandResult<Unit>> WriteAndVerifyAsync(
         SpiFlashGeometry geometry,
         long offset,
         ReadOnlyMemory<byte> payload,
@@ -261,20 +258,26 @@ public sealed class SpiFlashEngine
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
-        var planRes = PlanWrite(geometry, offset, payload.Length, bulkErase);
-        if (planRes.IsFailure) return CommandResult<Unit>.Fail(planRes.Error!);
-        var plan = planRes.Value!;
-
-        var eraseRes = await EraseAsync(geometry, plan, unprotectFirst, progress, cancellationToken).ConfigureAwait(false);
-        if (eraseRes.IsFailure) return eraseRes;
-
         bool use4B = offset + payload.Length > 16 * 1024 * 1024;
-        if (use4B)
-        {
-            var enter4B = await spi.TransferAsync(new byte[] { CmdEnter4B }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (enter4B.IsFailure) return CommandResult<Unit>.Fail(enter4B.Error!);
-        }
+        return PlanWrite(geometry, offset, payload.Length, bulkErase)
+            .BindValueTaskAsync(plan => EraseAsync(geometry, plan, unprotectFirst, progress, cancellationToken))
+            .BindAsync(_ => use4B
+                ? spi.TransferAsync(new byte[] { CmdEnter4B }, 0, SpiTransferMode.Single, cancellationToken).MapAsync(_ => Unit.Value)
+                : ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value)))
+            .BindAsync(_ => ProgramPagesAsync(geometry, offset, payload, use4B, progress, cancellationToken))
+            .BindAsync(_ => verify
+                ? VerifyFlashAsync(geometry, offset, payload, progress, cancellationToken)
+                : ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value)));
+    }
 
+    private async ValueTask<CommandResult<Unit>> ProgramPagesAsync(
+        SpiFlashGeometry geometry,
+        long offset,
+        ReadOnlyMemory<byte> payload,
+        bool use4B,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken)
+    {
         int pos = 0;
         long? lastConfirmed = null;
         while (pos < payload.Length)
@@ -311,51 +314,45 @@ public sealed class SpiFlashEngine
                 $"Programmed {pos}/{payload.Length} bytes"));
         }
 
-        if (verify)
-        {
-            var readback = await ReadAsync(geometry, offset, payload.Length, progress, cancellationToken).ConfigureAwait(false);
-            if (readback.IsFailure)
-                return CommandResult<Unit>.Fail(readback.Error!);
-
-            ReadOnlySpan<byte> expected = payload.Span;
-            ReadOnlySpan<byte> actual = readback.Value!;
-            for (int i = 0; i < expected.Length; i++)
-            {
-                if (expected[i] != actual[i])
-                {
-                    return CommandResult<Unit>.Fail(CommandError.Execution("flash_verify_mismatch",
-                        $"Verification mismatch at offset 0x{offset + i:X} (expected 0x{expected[i]:X2}, read 0x{actual[i]:X2})."));
-                }
-            }
-            progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, payload.Length, payload.Length, "Flash verification passed"));
-        }
-
         return CommandResult<Unit>.Ok(Unit.Value);
     }
 
+    private ValueTask<CommandResult<Unit>> VerifyFlashAsync(
+        SpiFlashGeometry geometry,
+        long offset,
+        ReadOnlyMemory<byte> payload,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        ReadAsync(geometry, offset, payload.Length, progress, cancellationToken)
+            .BindAsync(actual =>
+            {
+                ReadOnlySpan<byte> expected = payload.Span;
+                for (int i = 0; i < expected.Length; i++)
+                {
+                    if (expected[i] != actual[i])
+                    {
+                        return ValueTask.FromResult(CommandResult<Unit>.Fail(CommandError.Execution("flash_verify_mismatch",
+                            $"Verification mismatch at offset 0x{offset + i:X} (expected 0x{expected[i]:X2}, read 0x{actual[i]:X2}).")));
+                    }
+                }
+                progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, payload.Length, payload.Length, "Flash verification passed"));
+                return ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value));
+            });
+
     /// <summary>Sets or clears block protection (including SST26 global block unlock).</summary>
-    public async ValueTask<CommandResult<Unit>> SetProtectionAsync(
+    public ValueTask<CommandResult<Unit>> SetProtectionAsync(
         SpiFlashGeometry geometry,
         bool protect,
         CancellationToken cancellationToken)
     {
-        var wren = await spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-        if (wren.IsFailure) return CommandResult<Unit>.Fail(wren.Error!);
-
-        if (!protect && geometry.RequiresGlobalBlockUnlock)
-        {
-            var ulk = await spi.TransferAsync(new byte[] { CmdGlobalBlockUnlock }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (ulk.IsFailure) return CommandResult<Unit>.Fail(ulk.Error!);
-        }
-
         byte targetSr = protect ? (byte)0x1C : (byte)0x00;
-        var wren2 = await spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-        if (wren2.IsFailure) return CommandResult<Unit>.Fail(wren2.Error!);
-
-        var wrsr = await spi.TransferAsync(new byte[] { CmdWriteStatus1, targetSr }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-        if (wrsr.IsFailure) return CommandResult<Unit>.Fail(wrsr.Error!);
-
-        return await WaitReadyAsync("flash.protect", 0, 0, null, cancellationToken).ConfigureAwait(false);
+        return spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken)
+            .BindAsync(_ => !protect && geometry.RequiresGlobalBlockUnlock
+                ? spi.TransferAsync(new byte[] { CmdGlobalBlockUnlock }, 0, SpiTransferMode.Single, cancellationToken)
+                : ValueTask.FromResult(CommandResult<byte[]>.Ok([])))
+            .BindAsync(_ => spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken))
+            .BindAsync(_ => spi.TransferAsync(new byte[] { CmdWriteStatus1, targetSr }, 0, SpiTransferMode.Single, cancellationToken))
+            .BindAsync(_ => WaitReadyAsync("flash.protect", 0, 0, null, cancellationToken));
     }
 
     private async ValueTask<CommandResult<Unit>> WaitReadyAsync(

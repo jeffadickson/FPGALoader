@@ -61,15 +61,201 @@ public sealed record CommandResult<T>
     public CommandResult<TNext> Map<TNext>(Func<T, TNext> selector) =>
         new(inner.Map(selector));
 
+    /// <summary>Transforms the error value while preserving any success payload.</summary>
+    public CommandResult<T> MapError(Func<CommandError, CommandError> mapError) =>
+        new(inner.MapError(mapError));
+
     /// <summary>Short-circuits on failure; otherwise invokes the next railroad stage.</summary>
     public CommandResult<TNext> Bind<TNext>(Func<T, CommandResult<TNext>> next) =>
-        inner.TryGetValue(out T? val, out CommandError? err) ? next(val) : CommandResult<TNext>.Fail(err!);
+        new(inner.Bind(val => next(val).inner));
 
-    /// <summary>Short-circuits on failure; otherwise invokes the next asynchronous railroad stage.</summary>
-    public Task<CommandResult<TNext>> BindAsync<TNext>(Func<T, Task<CommandResult<TNext>>> next) =>
-        inner.TryGetValue(out T? val, out CommandError? err) ? next(val) : Task.FromResult(CommandResult<TNext>.Fail(err!));
+    /// <summary>Short-circuits on failure; otherwise invokes the next <see cref="Task"/> railroad stage.</summary>
+    public async Task<CommandResult<TNext>> BindAsync<TNext>(Func<T, Task<CommandResult<TNext>>> next) =>
+        new(await inner.BindAsync(async val => (await next(val).ConfigureAwait(false)).inner).ConfigureAwait(false));
+
+    /// <summary>Short-circuits on failure; otherwise invokes the next <see cref="ValueTask"/> railroad stage.</summary>
+    public async ValueTask<CommandResult<TNext>> BindValueTaskAsync<TNext>(Func<T, ValueTask<CommandResult<TNext>>> next)
+    {
+        if (inner.TryGetValue(out T? val, out CommandError? err))
+            return await next(val).ConfigureAwait(false);
+        return CommandResult<TNext>.Fail(err!);
+    }
+
+    /// <summary>Asynchronously transforms the success value via a <see cref="Task"/> selector.</summary>
+    public async Task<CommandResult<TNext>> MapAsync<TNext>(Func<T, Task<TNext>> selector) =>
+        new(await inner.MapAsync(selector).ConfigureAwait(false));
+
+    /// <summary>Asynchronously transforms the success value via a <see cref="ValueTask"/> selector.</summary>
+    public async ValueTask<CommandResult<TNext>> MapValueTaskAsync<TNext>(Func<T, ValueTask<TNext>> selector)
+    {
+        if (inner.TryGetValue(out T? val, out CommandError? err))
+            return CommandResult<TNext>.Ok(await selector(val).ConfigureAwait(false));
+        return CommandResult<TNext>.Fail(err!);
+    }
 
     /// <summary>Validates a predicate on the success value, failing with <paramref name="onFailure"/> when false.</summary>
     public CommandResult<T> Ensure(Func<T, bool> predicate, Func<T, CommandError> onFailure) =>
         new(inner.Ensure(predicate, onFailure));
+
+    /// <summary>Validates a predicate on the success value, failing with <paramref name="error"/> when false.</summary>
+    public CommandResult<T> Ensure(Func<T, bool> predicate, CommandError error) =>
+        new(inner.Ensure(predicate, error));
+
+    /// <summary>Executes <paramref name="action"/> when successful and returns the original result unchanged.</summary>
+    public CommandResult<T> Tap(Action<T> action) =>
+        new(inner.Tap(action));
+
+    /// <summary>Asynchronously executes <paramref name="action"/> when successful and returns the original result unchanged.</summary>
+    public async Task<CommandResult<T>> TapAsync(Func<T, Task> action) =>
+        new(await inner.TapAsync(action).ConfigureAwait(false));
+
+    /// <summary>Executes <paramref name="action"/> when failed and returns the original result unchanged.</summary>
+    public CommandResult<T> TapError(Action<CommandError> action) =>
+        new(inner.TapError(action));
+
+    /// <summary>Projects either the success value or error into <typeparamref name="TOut"/>.</summary>
+    public TOut Match<TOut>(Func<T, TOut> onOk, Func<CommandError, TOut> onError) =>
+        inner.Match(onOk, onError);
+
+    /// <summary>Attempts recovery from a failure by invoking <paramref name="recover"/>.</summary>
+    public CommandResult<T> OrElse(Func<CommandError, CommandResult<T>> recover) =>
+        new(inner.OrElse(err => recover(err).inner));
+
+    /// <summary>Returns the success value or computes a fallback value from the error.</summary>
+    public T Recover(Func<CommandError, T> fallback) =>
+        inner.Recover(fallback);
+
+    /// <summary>Returns the success value or <paramref name="fallbackValue"/> when failed.</summary>
+    public T Recover(T fallbackValue) =>
+        inner.Recover(fallbackValue);
+}
+
+/// <summary>
+/// C# 15 <see cref="Task{TResult}"/> and <see cref="ValueTask{TResult}"/> railroad combinators for
+/// <see cref="CommandResult{T}"/>, delegating to <c>RailwayForge.ResultCombinators</c>.
+/// </summary>
+public static class CommandResultExtensions
+{
+    extension<T>(Task<CommandResult<T>> task)
+    {
+        /// <summary>Maps the awaited result's success value synchronously.</summary>
+        public async Task<CommandResult<TNext>> MapAsync<TNext>(Func<T, TNext> selector) =>
+            (await task.ConfigureAwait(false)).Map(selector);
+
+        /// <summary>Maps the awaited result's success value asynchronously.</summary>
+        public async Task<CommandResult<TNext>> MapAsync<TNext>(Func<T, Task<TNext>> selector) =>
+            await (await task.ConfigureAwait(false)).MapAsync(selector).ConfigureAwait(false);
+
+        /// <summary>Maps the awaited result's error value.</summary>
+        public async Task<CommandResult<T>> MapErrorAsync(Func<CommandError, CommandError> mapError) =>
+            (await task.ConfigureAwait(false)).MapError(mapError);
+
+        /// <summary>Binds the awaited result synchronously to the next railroad stage.</summary>
+        public async Task<CommandResult<TNext>> BindAsync<TNext>(Func<T, CommandResult<TNext>> next) =>
+            (await task.ConfigureAwait(false)).Bind(next);
+
+        /// <summary>Binds the awaited result asynchronously to the next <see cref="Task"/> railroad stage.</summary>
+        public async Task<CommandResult<TNext>> BindAsync<TNext>(Func<T, Task<CommandResult<TNext>>> next) =>
+            await (await task.ConfigureAwait(false)).BindAsync(next).ConfigureAwait(false);
+
+        /// <summary>Binds the awaited result asynchronously to a <see cref="ValueTask"/> railroad stage.</summary>
+        public async Task<CommandResult<TNext>> BindValueTaskAsync<TNext>(Func<T, ValueTask<CommandResult<TNext>>> next) =>
+            await (await task.ConfigureAwait(false)).BindValueTaskAsync(next).ConfigureAwait(false);
+
+        /// <summary>Validates <paramref name="predicate"/> on the awaited success value.</summary>
+        public async Task<CommandResult<T>> EnsureAsync(Func<T, bool> predicate, Func<T, CommandError> onFailure) =>
+            (await task.ConfigureAwait(false)).Ensure(predicate, onFailure);
+
+        /// <summary>Validates <paramref name="predicate"/> on the awaited success value.</summary>
+        public async Task<CommandResult<T>> EnsureAsync(Func<T, bool> predicate, CommandError error) =>
+            (await task.ConfigureAwait(false)).Ensure(predicate, error);
+
+        /// <summary>Executes <paramref name="action"/> on the awaited success value.</summary>
+        public async Task<CommandResult<T>> TapAsync(Action<T> action) =>
+            (await task.ConfigureAwait(false)).Tap(action);
+
+        /// <summary>Asynchronously executes <paramref name="action"/> on the awaited success value.</summary>
+        public async Task<CommandResult<T>> TapAsync(Func<T, Task> action) =>
+            await (await task.ConfigureAwait(false)).TapAsync(action).ConfigureAwait(false);
+
+        /// <summary>Executes <paramref name="action"/> on the awaited error value.</summary>
+        public async Task<CommandResult<T>> TapErrorAsync(Action<CommandError> action) =>
+            (await task.ConfigureAwait(false)).TapError(action);
+
+        /// <summary>Matches the awaited result into <typeparamref name="TOut"/>.</summary>
+        public async Task<TOut> MatchAsync<TOut>(Func<T, TOut> onOk, Func<CommandError, TOut> onError) =>
+            (await task.ConfigureAwait(false)).Match(onOk, onError);
+
+        /// <summary>Recovers from an awaited failure via <paramref name="recover"/>.</summary>
+        public async Task<CommandResult<T>> OrElseAsync(Func<CommandError, CommandResult<T>> recover) =>
+            (await task.ConfigureAwait(false)).OrElse(recover);
+
+        /// <summary>Recovers a fallback value from an awaited failed result.</summary>
+        public async Task<T> RecoverAsync(Func<CommandError, T> fallback) =>
+            (await task.ConfigureAwait(false)).Recover(fallback);
+    }
+
+    extension<T>(ValueTask<CommandResult<T>> task)
+    {
+        /// <summary>Maps the awaited <see cref="ValueTask{TResult}"/> success value synchronously.</summary>
+        public async ValueTask<CommandResult<TNext>> MapAsync<TNext>(Func<T, TNext> selector) =>
+            (await task.ConfigureAwait(false)).Map(selector);
+
+        /// <summary>Maps the awaited <see cref="ValueTask{TResult}"/> success value asynchronously.</summary>
+        public async ValueTask<CommandResult<TNext>> MapAsync<TNext>(Func<T, ValueTask<TNext>> selector) =>
+            await (await task.ConfigureAwait(false)).MapValueTaskAsync(selector).ConfigureAwait(false);
+
+        /// <summary>Maps the awaited <see cref="ValueTask{TResult}"/> error value.</summary>
+        public async ValueTask<CommandResult<T>> MapErrorAsync(Func<CommandError, CommandError> mapError) =>
+            (await task.ConfigureAwait(false)).MapError(mapError);
+
+        /// <summary>Binds the awaited <see cref="ValueTask{TResult}"/> synchronously to the next railroad stage.</summary>
+        public async ValueTask<CommandResult<TNext>> BindAsync<TNext>(Func<T, CommandResult<TNext>> next) =>
+            (await task.ConfigureAwait(false)).Bind(next);
+
+        /// <summary>Binds the awaited <see cref="ValueTask{TResult}"/> asynchronously to the next <see cref="ValueTask"/> railroad stage.</summary>
+        public async ValueTask<CommandResult<TNext>> BindAsync<TNext>(Func<T, ValueTask<CommandResult<TNext>>> next) =>
+            await (await task.ConfigureAwait(false)).BindValueTaskAsync(next).ConfigureAwait(false);
+
+        /// <summary>Binds the awaited <see cref="ValueTask{TResult}"/> asynchronously to a <see cref="Task"/> railroad stage.</summary>
+        public async Task<CommandResult<TNext>> BindTaskAsync<TNext>(Func<T, Task<CommandResult<TNext>>> next) =>
+            await (await task.ConfigureAwait(false)).BindAsync(next).ConfigureAwait(false);
+
+        /// <summary>Validates <paramref name="predicate"/> on the awaited <see cref="ValueTask{TResult}"/> success value.</summary>
+        public async ValueTask<CommandResult<T>> EnsureAsync(Func<T, bool> predicate, Func<T, CommandError> onFailure) =>
+            (await task.ConfigureAwait(false)).Ensure(predicate, onFailure);
+
+        /// <summary>Validates <paramref name="predicate"/> on the awaited <see cref="ValueTask{TResult}"/> success value.</summary>
+        public async ValueTask<CommandResult<T>> EnsureAsync(Func<T, bool> predicate, CommandError error) =>
+            (await task.ConfigureAwait(false)).Ensure(predicate, error);
+
+        /// <summary>Executes <paramref name="action"/> on the awaited <see cref="ValueTask{TResult}"/> success value.</summary>
+        public async ValueTask<CommandResult<T>> TapAsync(Action<T> action) =>
+            (await task.ConfigureAwait(false)).Tap(action);
+
+        /// <summary>Executes <paramref name="action"/> on the awaited <see cref="ValueTask{TResult}"/> error value.</summary>
+        public async ValueTask<CommandResult<T>> TapErrorAsync(Action<CommandError> action) =>
+            (await task.ConfigureAwait(false)).TapError(action);
+
+        /// <summary>Asynchronously executes <paramref name="action"/> on the awaited <see cref="ValueTask{TResult}"/> error value.</summary>
+        public async ValueTask<CommandResult<T>> TapErrorAsync(Func<CommandError, ValueTask> action)
+        {
+            var r = await task.ConfigureAwait(false);
+            if (r.IsFailure)
+                await action(r.Error!).ConfigureAwait(false);
+            return r;
+        }
+
+        /// <summary>Matches the awaited <see cref="ValueTask{TResult}"/> result into <typeparamref name="TOut"/>.</summary>
+        public async ValueTask<TOut> MatchAsync<TOut>(Func<T, TOut> onOk, Func<CommandError, TOut> onError) =>
+            (await task.ConfigureAwait(false)).Match(onOk, onError);
+
+        /// <summary>Recovers from an awaited <see cref="ValueTask{TResult}"/> failure via <paramref name="recover"/>.</summary>
+        public async ValueTask<CommandResult<T>> OrElseAsync(Func<CommandError, CommandResult<T>> recover) =>
+            (await task.ConfigureAwait(false)).OrElse(recover);
+
+        /// <summary>Recovers a fallback value from a failed <see cref="ValueTask{TResult}"/> result.</summary>
+        public async ValueTask<T> RecoverAsync(Func<CommandError, T> fallback) =>
+            (await task.ConfigureAwait(false)).Recover(fallback);
+    }
 }

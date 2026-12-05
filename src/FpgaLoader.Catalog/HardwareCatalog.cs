@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FpgaLoader.Abstractions;
@@ -8,6 +9,8 @@ using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using RailwayForge;
 using Unit = FpgaLoader.Abstractions.Commands.Unit;
+
+[assembly: InternalsVisibleTo("FpgaLoader.Core.Tests")]
 
 namespace FpgaLoader.Catalog;
 
@@ -116,7 +119,7 @@ public sealed class HardwareCatalog
     private readonly FrozenDictionary<string, BoardDescriptor> boards;
     private readonly IReadOnlyList<FlashQuirkDescriptor> flashQuirks;
 
-    private HardwareCatalog(
+    internal HardwareCatalog(
         IEnumerable<CableDescriptor> cables,
         IEnumerable<PartDescriptor> parts,
         IEnumerable<BoardDescriptor> boards,
@@ -262,13 +265,10 @@ public sealed class HardwareCatalog
     }
 
     /// <summary>Validates referential integrity across boards, parts, and cables (FPL-003).</summary>
-    public CommandResult<Unit> ValidateReferentialIntegrity()
-    {
-        var all = ValidateAllIntegrity();
-        return all.TryGetError(out var errors)
-            ? CommandResult<Unit>.Fail(errors[0])
-            : CommandResult<Unit>.Ok(Unit.Value);
-    }
+    public CommandResult<Unit> ValidateReferentialIntegrity() =>
+        ValidateAllIntegrity().Match(
+            () => CommandResult<Unit>.Ok(Unit.Value),
+            errors => CommandResult<Unit>.Fail(errors[0]));
 
     /// <summary>Applies a runtime JSON overlay document and validates referential integrity.</summary>
     public CommandResult<HardwareCatalog> WithOverlayJson(string overlayJson)
@@ -326,8 +326,7 @@ public sealed class HardwareCatalog
                 quirks.AddRange(doc.FlashQuirks.Select(MapQuirk));
 
             var merged = new HardwareCatalog(cableMap.Values, partMap.Values, boardMap.Values, quirks);
-            var check = merged.ValidateReferentialIntegrity();
-            return check.IsFailure ? CommandResult<HardwareCatalog>.Fail(check.Error!) : CommandResult<HardwareCatalog>.Ok(merged);
+            return merged.ValidateReferentialIntegrity().Map(_ => merged);
         }
         catch (Exception ex) when (ex is FormatException or ArgumentException)
         {
