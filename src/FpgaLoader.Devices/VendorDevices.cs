@@ -1,7 +1,9 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
+using FpgaLoader.Abstractions.Simd;
 using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Jtag;
 
@@ -10,18 +12,19 @@ namespace FpgaLoader.Devices;
 /// <summary>Shared JTAG scan helpers (bit-reversal and optional multi-TAP BYPASS wrapping) for vendor drivers.</summary>
 internal static class DeviceJtagHelpers
 {
-    private static readonly byte[] BitReverseTable = BuildBitReverseTable();
-
     public static byte[] ReverseBitsPerByte(ReadOnlySpan<byte> input)
     {
         byte[] output = new byte[input.Length];
-        for (int i = 0; i < input.Length; i++)
-            output[i] = BitReverseTable[input[i]];
+        BitstreamSimd.ReverseBits(input, output);
         return output;
     }
 
-    public static string Sha256Hex(ReadOnlySpan<byte> data) =>
-        Convert.ToHexStringLower(SHA256.HashData(data));
+    public static string Sha256Hex(ReadOnlySpan<byte> data)
+    {
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(data, digest);
+        return Convert.ToHexStringLower(digest);
+    }
 
     public static void AppendIr(JtagBatchBuilder builder, JtagChainSelection? chain, int irWidth, ulong opcode)
     {
@@ -32,7 +35,8 @@ internal static class DeviceJtagHelpers
         }
         else
         {
-            byte[] bytes = BitConverter.GetBytes(opcode);
+            Span<byte> bytes = stackalloc byte[8];
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes, opcode);
             builder.ShiftIr(irWidth, bytes);
         }
     }
@@ -72,22 +76,6 @@ internal static class DeviceJtagHelpers
         for (int i = 0; i < Math.Min(8, unpacked.Length); i++)
             val |= (ulong)unpacked[i] << (8 * i);
         return val;
-    }
-
-    private static byte[] BuildBitReverseTable()
-    {
-        byte[] tbl = new byte[256];
-        for (int i = 0; i < 256; i++)
-        {
-            byte b = (byte)i, r = 0;
-            for (int bit = 0; bit < 8; bit++)
-            {
-                r = (byte)((r << 1) | (b & 1));
-                b >>= 1;
-            }
-            tbl[i] = r;
-        }
-        return tbl;
     }
 }
 
@@ -136,9 +124,9 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
     {
         var b = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrIdCode);
-        var idHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, new byte[4], captureTdo: true);
+        var idHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, ReadOnlySpan<byte>.Empty, captureTdo: true);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrStatus);
-        var stHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, new byte[4], captureTdo: true);
+        var stHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, ReadOnlySpan<byte>.Empty, captureTdo: true);
 
         var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
         if (res.IsFailure) return CommandResult<DeviceStatus>.Fail(res.Error!);
@@ -178,8 +166,16 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
     }
 
     /// <inheritdoc />
+    public ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
+        ReadOnlyMemory<byte> bitstreamBytes,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        LoadSramAsync(bitstreamBytes, isMsbFirst: true, progress, cancellationToken);
+
+    /// <inheritdoc />
     public async ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
         ReadOnlyMemory<byte> bitstreamBytes,
+        bool isMsbFirst,
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -197,7 +193,9 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         }
 
         // Clean-room Gowin SRAM sequence: CONFIG_ENABLE -> SRAM_ERASE -> NOOP -> CONFIG_DISABLE -> CONFIG_ENABLE -> SRAM_WRITE -> CONFIG_DISABLE -> NOOP -> STATUS
-        byte[] wirePayload = DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span);
+        byte[] wirePayload = isMsbFirst
+            ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span)
+            : bitstreamBytes.ToArray();
         var setup = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrConfigEnable);
         DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrSramErase);
@@ -207,11 +205,16 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrConfigEnable);
         DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrSramWrite);
         var setupRes = await transport.ExecuteBatchAsync(setup.Build(), cancellationToken).ConfigureAwait(false);
-        if (setupRes.IsFailure) return CommandResult<SramLoadReceipt>.Fail(setupRes.Error!);
+        if (setupRes.IsFailure)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_erase_ambiguous",
+                $"Gowin SRAM erase/setup failed: {setupRes.Error!.Message}",
+                new RecoveryReport("sram.load", 0, wirePayload.Length, null, "Re-probe target status and reload SRAM.")));
+        }
 
         progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wirePayload.Length, "Streaming Gowin SRAM payload"));
         var streamBuilder = new JtagBatchBuilder(transport.CurrentState);
-        DeviceJtagHelpers.AppendDr(streamBuilder, chain, wirePayload.Length * 8, wirePayload, captureTdo: false);
+        DeviceJtagHelpers.AppendDr(streamBuilder, chain, checked(wirePayload.Length * 8), wirePayload, captureTdo: false);
         DeviceJtagHelpers.AppendIr(streamBuilder, chain, Part.IrWidth, IrConfigDisable);
         DeviceJtagHelpers.AppendIr(streamBuilder, chain, Part.IrWidth, IrNoop);
         streamBuilder.Idle(32);
@@ -225,7 +228,12 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
 
         progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wirePayload.Length, wirePayload.Length, "Verifying Gowin STATUS register"));
         var postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
-        if (postStatus.IsFailure) return CommandResult<SramLoadReceipt>.Fail(postStatus.Error!);
+        if (postStatus.IsFailure)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_post_status_failed",
+                $"Gowin SRAM payload shifted, but post-load STATUS read failed: {postStatus.Error!.Message}",
+                new RecoveryReport("sram.load", 0, wirePayload.Length, bitstreamBytes.Length, "Re-read status before reloading.")));
+        }
 
         bool ok = postStatus.Value!.ConfiguredDone && !postStatus.Value.CrcError;
         if (!ok)
@@ -280,13 +288,26 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
 public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBridgeProvider, IDnaReadable, IRegisterReadable, IOtpProgrammable
 {
     private const byte IrUser1 = 0x02;
+    private const byte IrCfgOut = 0x04;
     private const byte IrCfgIn = 0x05;
     private const byte IrIdCode = 0x09;
     private const byte IrJProgram = 0x0B;
     private const byte IrJStart = 0x0C;
     private const byte IrBypass = 0x3F;
-    private const byte IrStatProbe = 0x14;
     private const byte IrFuseDna = 0x17;
+
+    // UG470 Type 1 Read STAT register (0x07) packet words (big-endian before byte-wise bit-reversal)
+    private static readonly byte[] StatReadCmdWire = BuildStatReadCmdWire();
+
+    private static byte[] BuildStatReadCmdWire()
+    {
+        Span<uint> words = [0xAA995566u, 0x20000000u, 0x2800E001u, 0x20000000u, 0x20000000u];
+        byte[] wire = new byte[words.Length * 4];
+        for (int i = 0; i < words.Length; i++)
+            BinaryPrimitives.WriteUInt32BigEndian(wire.AsSpan(i * 4, 4), words[i]);
+        BitstreamSimd.ReverseBitsInPlace(wire);
+        return wire;
+    }
 
     private readonly IBatchedJtagTransport transport;
     private readonly JtagChainSelection? chain;
@@ -317,15 +338,30 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
     {
         var b = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrIdCode);
-        var idHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, new byte[4], captureTdo: true);
-        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrStatProbe);
-        var stHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, new byte[4], captureTdo: true);
+        var idHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, ReadOnlySpan<byte>.Empty, captureTdo: true);
+        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrCfgIn);
+        DeviceJtagHelpers.AppendDr(b, chain, StatReadCmdWire.Length * 8, StatReadCmdWire);
+        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrCfgOut);
+        var stHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, ReadOnlySpan<byte>.Empty, captureTdo: true);
+        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrBypass);
 
         var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
         if (res.IsFailure) return CommandResult<DeviceStatus>.Fail(res.Error!);
 
         uint id = DeviceJtagHelpers.DecodeSelectedDrU32(idHandle, res.Value!, chain);
-        uint status = DeviceJtagHelpers.DecodeSelectedDrU32(stHandle, res.Value!, chain);
+        Span<byte> statWire = stackalloc byte[4];
+        if (chain is not null)
+        {
+            byte[] unpacked = chain.UnpackData(32, stHandle.Slice(res.Value!));
+            unpacked.AsSpan(0, Math.Min(4, unpacked.Length)).CopyTo(statWire);
+        }
+        else
+        {
+            var sl = stHandle.Slice(res.Value!);
+            sl[..Math.Min(4, sl.Length)].CopyTo(statWire);
+        }
+        BitstreamSimd.ReverseBitsInPlace(statWire);
+        uint status = BinaryPrimitives.ReadUInt32BigEndian(statWire);
         bool done = (status & 0x0000_4000u) != 0;
         return CommandResult<DeviceStatus>.Ok(new DeviceStatus(
             id, status, done, CrcError: false, $"Xilinx {Part.Id} IDCODE=0x{id:X8} STAT=0x{status:X8} DONE={done}"));
@@ -339,7 +375,7 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
 
         var b = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrFuseDna);
-        var dnaHandle = DeviceJtagHelpers.AppendDr(b, chain, 64, new byte[8], captureTdo: true);
+        var dnaHandle = DeviceJtagHelpers.AppendDr(b, chain, 64, ReadOnlySpan<byte>.Empty, captureTdo: true);
         var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
         if (res.IsFailure) return CommandResult<string>.Fail(res.Error!);
 
@@ -374,8 +410,16 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
     }
 
     /// <inheritdoc />
+    public ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
+        ReadOnlyMemory<byte> bitstreamBytes,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        LoadSramAsync(bitstreamBytes, isMsbFirst: true, progress, cancellationToken);
+
+    /// <inheritdoc />
     public async ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
         ReadOnlyMemory<byte> bitstreamBytes,
+        bool isMsbFirst,
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -396,14 +440,16 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
                 $"Connected IDCODE 0x{preStatus.Value.IdCode:X8} does not match {Part.Id} (0x{Part.IdCode:X8})."));
         }
 
-        byte[] wirePayload = DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span);
+        byte[] wirePayload = isMsbFirst
+            ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span)
+            : bitstreamBytes.ToArray();
         progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wirePayload.Length, $"Loading {Part.Id} SRAM via CFG_IN"));
 
         var b = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrJProgram);
         b.Idle(32);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrCfgIn);
-        DeviceJtagHelpers.AppendDr(b, chain, wirePayload.Length * 8, wirePayload);
+        DeviceJtagHelpers.AppendDr(b, chain, checked(wirePayload.Length * 8), wirePayload);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrJStart);
         b.Idle(64);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrBypass);
@@ -418,7 +464,12 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
 
         progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wirePayload.Length, wirePayload.Length, "Checking DONE bit"));
         var postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
-        if (postStatus.IsFailure) return CommandResult<SramLoadReceipt>.Fail(postStatus.Error!);
+        if (postStatus.IsFailure)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("xilinx_post_status_failed",
+                $"Xilinx CFG_IN shifted, but STAT readback failed: {postStatus.Error!.Message}",
+                new RecoveryReport("sram.load", 0, wirePayload.Length, bitstreamBytes.Length, "Re-read STAT before reloading.")));
+        }
         if (!postStatus.Value!.ConfiguredDone)
         {
             return CommandResult<SramLoadReceipt>.Fail(CommandError.Execution("xilinx_done_not_high",
@@ -441,11 +492,13 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
+        bool bridgeLoaded = false;
         if (!selection.SkipLoadBridge && bridgeBitstream is { IsEmpty: false })
         {
             progress?.Report(new ProgrammingProgress(OperationPhase.LoadingBridge, 0, bridgeBitstream.Value.Length, "Loading spiOverJtag bridge"));
             var load = await LoadSramAsync(bridgeBitstream.Value, progress, cancellationToken).ConfigureAwait(false);
             if (load.IsFailure) return CommandResult<ISpiTransport>.Fail(load.Error!);
+            bridgeLoaded = true;
         }
 
         if (attachedSpiProvider is not null)
@@ -453,7 +506,14 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
             var b = new JtagBatchBuilder(transport.CurrentState);
             DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrUser1);
             var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
-            if (res.IsFailure) return CommandResult<ISpiTransport>.Fail(res.Error!);
+            if (res.IsFailure)
+            {
+                return CommandResult<ISpiTransport>.Fail(bridgeLoaded
+                    ? CommandError.UnknownOutcome("xilinx_bridge_user1_failed",
+                        $"Bridge bitstream loaded to SRAM, but IR USER1 selection failed: {res.Error!.Message}",
+                        new RecoveryReport("bridge.open", 0, 0, null, "Reset target or re-probe JTAG status."))
+                    : res.Error!);
+            }
             return CommandResult<ISpiTransport>.Ok(attachedSpiProvider());
         }
 

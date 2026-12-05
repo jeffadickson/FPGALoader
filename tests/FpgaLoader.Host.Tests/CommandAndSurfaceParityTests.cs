@@ -10,6 +10,7 @@ using FpgaLoader.Transports.Simulated;
 
 namespace FpgaLoader.Host.Tests;
 
+[Collection("GlobalLogForge")]
 public sealed class CommandAndSurfaceParityTests : IDisposable
 {
     private readonly string tempDir;

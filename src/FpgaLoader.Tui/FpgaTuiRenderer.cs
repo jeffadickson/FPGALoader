@@ -39,30 +39,39 @@ public static class FpgaTuiRenderer
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(authPolicy);
 
-        int w = Math.Max(60, width);
-        int h = Math.Max(16, height);
+        int w = Math.Max(20, width);
+        int h = Math.Max(12, height);
         var lines = new List<string>(h);
 
         string C(string code, string text) => useAnsiColors ? $"{code}{text}{Reset}" : text;
 
         // Line 0: Header bar
-        var logSnapshot = state.SnapshotLogs();
-        int pausedCount = state.BufferedWhilePausedCount;
+        var logView = state.SnapshotViewState();
+        var logSnapshot = logView.Logs;
+        int pausedCount = logView.BufferedWhilePausedCount;
+        string modeBadgePlain = state.Simulate ? "[SIM]" : "[HW]";
         string modeBadge = state.Simulate ? C(Cyan, "[SIM]") : C(Yellow, "[HW]");
-        string logBadgePlain = state.LoggingEnabled
-            ? $"[LOG:{state.LogMinLevel}]{(state.LogPaused ? $" [PAUSED +{pausedCount}]" : string.Empty)}"
+        string logBadgePlain = logView.LoggingEnabled
+            ? $"[LOG:{logView.LogMinLevel}]{(logView.LogPaused ? $" [PAUSED +{pausedCount}]" : string.Empty)}"
             : "[LOG:off]";
-        string logBadge = state.LoggingEnabled
-            ? $"{C(Cyan, $"[LOG:{state.LogMinLevel}]")}{(state.LogPaused ? " " + C(Bold + Yellow, $"[PAUSED +{pausedCount}]") : string.Empty)}"
+        string logBadge = logView.LoggingEnabled
+            ? $"{C(Cyan, $"[LOG:{logView.LogMinLevel}]")}{(logView.LogPaused ? " " + C(Bold + Yellow, $"[PAUSED +{pausedCount}]") : string.Empty)}"
             : C(Gray, "[LOG:off]");
         string authBadges = $"{(authPolicy.AllowVolatileWrite ? C(Green, "[SRAM]") : C(Gray, "[sram-ro]"))} " +
                             $"{(authPolicy.AllowPersistentWrite ? C(Green, "[FLASH]") : C(Gray, "[flash-ro]"))} " +
                             $"{(authPolicy.AllowRawJtag ? C(Green, "[RAW]") : C(Gray, "[raw-ro]"))}";
+        string authBadgesPlain = $"{(authPolicy.AllowVolatileWrite ? "[SRAM]" : "[sram-ro]")} " +
+                                 $"{(authPolicy.AllowPersistentWrite ? "[FLASH]" : "[flash-ro]")} " +
+                                 $"{(authPolicy.AllowRawJtag ? "[RAW]" : "[raw-ro]")}";
         string headerPlain = $" {title} | Board:{state.SelectedBoardId ?? "-"} | Cable:{state.SelectedCableId ?? "auto"} | Part:{state.SelectedPartId ?? "auto"} ";
         string headerRight = $"{modeBadge} {logBadge} {authBadges}";
+        string headerRightPlain = $"{modeBadgePlain} {logBadgePlain} {authBadgesPlain}";
+        int leftMax = Math.Max(8, w - headerRightPlain.Length - 1);
         string headerLine = useAnsiColors
-            ? $"{HeaderBg}{Bold}{PadTruncate(headerPlain, Math.Max(20, w - 42))}{Reset} {headerRight}"
-            : PadTruncate($"{headerPlain} {(state.Simulate ? "[SIM]" : "[HW]")} {logBadgePlain} {(authPolicy.AllowVolatileWrite ? "[SRAM]" : "[sram-ro]")} {(authPolicy.AllowPersistentWrite ? "[FLASH]" : "[flash-ro]")}", w);
+            ? (w >= headerRightPlain.Length + 10
+                ? $"{HeaderBg}{Bold}{PadTruncate(headerPlain, leftMax)}{Reset} {headerRight}"
+                : C(HeaderBg + Bold, PadTruncate($"{headerPlain}{headerRightPlain}", w)))
+            : PadTruncate($"{headerPlain} {headerRightPlain}", w);
         lines.Add(headerLine);
 
         // Line 1: Tab bar
@@ -71,20 +80,23 @@ public static class FpgaTuiRenderer
             string label = $" {num}:{name} ";
             return state.ActiveTab == tab ? C(Bold + Cyan, $"[{label.Trim()}]") : C(Gray, label);
         }
-        string logsTabSuffix = !state.LoggingEnabled
+        string logsTabSuffix = !logView.LoggingEnabled
             ? (logSnapshot.Length > 0 ? $"off:{logSnapshot.Length}" : "off")
-            : (state.LogPaused && pausedCount > 0 ? $"{logSnapshot.Length}+{pausedCount}" : $"{logSnapshot.Length}");
-        lines.Add($"{TabLabel(TuiTab.Dashboard, "1", "Dashboard")}  {TabLabel(TuiTab.Catalog, "2", $"Catalog({catalog.ListBoards().Count}/{catalog.ListCables().Count}/{catalog.ListParts().Count})")}  {TabLabel(TuiTab.Operations, "3", "Operations")}  {TabLabel(TuiTab.Logs, "4", $"Logs({logsTabSuffix})")}");
+            : (logView.LogPaused && pausedCount > 0 ? $"{logSnapshot.Length}+{pausedCount}" : $"{logSnapshot.Length}");
+        string tabLinePlain = $"1:Dashboard  2:Catalog({catalog.ListBoards().Count}/{catalog.ListCables().Count}/{catalog.ListParts().Count})  3:Operations  4:Logs({logsTabSuffix})";
+        lines.Add(w < tabLinePlain.Length + 8
+            ? C(Cyan, PadTruncate(tabLinePlain, w))
+            : $"{TabLabel(TuiTab.Dashboard, "1", "Dashboard")}  {TabLabel(TuiTab.Catalog, "2", $"Catalog({catalog.ListBoards().Count}/{catalog.ListCables().Count}/{catalog.ListParts().Count})")}  {TabLabel(TuiTab.Operations, "3", "Operations")}  {TabLabel(TuiTab.Logs, "4", $"Logs({logsTabSuffix})")}");
         lines.Add(C(Dim, new string('-', w)));
 
-        // Reserve 2 lines at bottom for Status + Prompt/Hotkeys
-        int bodyHeight = Math.Max(6, h - 5);
+        // Reserve 3 header/divider + 3 footer/divider lines = 6 chrome lines so total rendered lines == h
+        int bodyHeight = Math.Max(4, h - 6);
         var body = state.ActiveTab switch
         {
             TuiTab.Dashboard => RenderDashboard(state, catalog, bodyHeight, w, C),
             TuiTab.Catalog => RenderCatalog(state, catalog, bodyHeight, w, C),
             TuiTab.Operations => RenderOperations(state, bodyHeight, w, C),
-            TuiTab.Logs => RenderLogs(state, logSnapshot, bodyHeight, w, C),
+            TuiTab.Logs => RenderLogs(state, logView, bodyHeight, w, C),
             _ => []
         };
 
@@ -93,23 +105,29 @@ public static class FpgaTuiRenderer
 
         // Bottom 2 lines
         lines.Add(C(Dim, new string('-', w)));
-        string statusLine = state.LastError is { OutcomeUnknown: true } unk
-            ? C(Red + Bold, $"OUTCOME UNKNOWN [{unk.Code}]: {unk.Recovery?.Guidance ?? unk.Message}")
+        string statusPlain = state.LastError is { OutcomeUnknown: true } unk
+            ? $"OUTCOME UNKNOWN [{unk.Code}]: {unk.Recovery?.Guidance ?? unk.Message}"
             : state.LastError is not null
-                ? C(Red, $"ERROR [{state.LastError.Code}] ({state.LastError.Phase}): {state.LastError.Message}")
-                : C(Green, state.StatusBanner);
-        lines.Add(PadTruncate(statusLine, useAnsiColors ? statusLine.Length + 32 : w));
+                ? $"ERROR [{state.LastError.Code}] ({state.LastError.Phase}): {state.LastError.Message}"
+                : state.StatusBanner;
+        string statusColor = state.LastError is { OutcomeUnknown: true }
+            ? Red + Bold
+            : state.LastError is not null ? Red : Green;
+        lines.Add(C(statusColor, PadTruncate(statusPlain, w)));
 
-        string promptLine = state.InputMode switch
+        string promptPlain = state.InputMode switch
         {
-            TuiInputMode.FilterCatalog => C(Yellow, $"Filter > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
-            TuiInputMode.FilterLogs => C(Yellow, $"Log Filter > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
-            TuiInputMode.EditImagePath => C(Yellow, $"Image Path > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
-            TuiInputMode.EditOffset => C(Yellow, $"Flash Offset (dec or 0xHEX) > {state.InputBuffer}_   (Enter apply, Esc cancel)"),
-            TuiInputMode.ConfirmWrite => C(Red + Bold, $"Confirm {state.PendingAction} on {(state.Simulate ? "SIMULATED" : "HARDWARE")} target? Press [y/Enter] to execute, [n/Esc] to cancel"),
-            _ => C(Gray, "[1-4/Tab] Tabs  [d] Detect  [o] Doctor  [p] Plan  [g] Log  [m] Sim/HW  [s] SRAM  [f] Flash  [r] Reset  [q] Quit")
+            TuiInputMode.FilterCatalog => $"Filter > {state.InputBuffer}_   (Enter apply, Esc cancel)",
+            TuiInputMode.FilterLogs => $"Log Filter > {state.InputBuffer}_   (Enter apply, Esc cancel)",
+            TuiInputMode.EditImagePath => $"Image Path > {state.InputBuffer}_   (Enter apply, Esc cancel)",
+            TuiInputMode.EditOffset => $"Flash Offset (dec or 0xHEX) > {state.InputBuffer}_   (Enter apply, Esc cancel)",
+            TuiInputMode.ConfirmWrite => $"Confirm {state.PendingAction} on {(state.Simulate ? "SIMULATED" : "HARDWARE")} target? Press [y/Enter] to execute, [n/Esc] to cancel",
+            _ => "[1-4/Tab] Tabs  [d] Detect  [o] Doctor  [p/P] Plan  [g] Log  [m] Sim/HW  [s] SRAM  [f] Flash  [r] Reset  [?] Help  [q] Quit"
         };
-        lines.Add(promptLine);
+        string promptColor = state.InputMode == TuiInputMode.ConfirmWrite
+            ? Red + Bold
+            : state.InputMode != TuiInputMode.Normal ? Yellow : Gray;
+        lines.Add(C(promptColor, PadTruncate(promptPlain, w)));
 
         return new TuiRenderFrame(lines.ToArray());
     }
@@ -123,39 +141,40 @@ public static class FpgaTuiRenderer
         var cableId = state.SelectedCableId ?? board?.CableId ?? (state.Simulate ? "simulated" : "ft2232");
         var cable = catalog.FindCable(cableId);
 
-        rows.Add(c(Bold + Cyan, "Active Target Configuration"));
-        rows.Add($"  Board   : {board?.Id ?? "(none)"} — {board?.DisplayName ?? "manual cable/part"} [{board?.Qualification.ToString() ?? "-"}]");
-        rows.Add($"  Part    : {part?.Id ?? board?.FpgaPartPackage ?? "(auto-detect)"} | Family: {part?.Family ?? "-"} | IDCODE: {(part is not null ? $"0x{part.IdCode:X8}" : "-")}");
-        rows.Add($"  Cable   : {cable?.Id ?? cableId} ({cable?.DriverKind ?? "-"}) | Clock: {state.FrequencyHz ?? board?.DefaultClockHz ?? cable?.DefaultClockHz ?? 6000000} Hz");
-        rows.Add($"  Image   : {(string.IsNullOrWhiteSpace(state.ImagePath) ? "(none set — press [3] then [e])" : state.ImagePath)}");
+        rows.Add(c(Bold + Cyan, PadTruncate("Active Target Configuration", w)));
+        rows.Add(PadTruncate($"  Board   : {board?.Id ?? "(none)"} — {board?.DisplayName ?? "manual cable/part"} [{board?.Qualification.ToString() ?? "-"}]", w));
+        rows.Add(PadTruncate($"  Part    : {part?.Id ?? board?.FpgaPartPackage ?? "(auto-detect)"} | Family: {part?.Family ?? "-"} | IDCODE: {(part is not null ? $"0x{part.IdCode:X8}" : "-")}", w));
+        rows.Add(PadTruncate($"  Cable   : {cable?.Id ?? cableId} ({cable?.DriverKind ?? "-"}) | Clock: {state.FrequencyHz ?? board?.DefaultClockHz ?? cable?.DefaultClockHz ?? 6000000} Hz", w));
+        rows.Add(PadTruncate($"  Image   : {(string.IsNullOrWhiteSpace(state.ImagePath) ? "(none set — press [3] then [e])" : state.ImagePath)}", w));
         rows.Add(string.Empty);
 
-        rows.Add(c(Bold + Cyan, "Last Detection / Hardware Probe"));
+        rows.Add(c(Bold + Cyan, PadTruncate("Last Detection / Hardware Probe", w)));
         if (state.LastDetect is not null)
         {
             for (int i = 0; i < state.LastDetect.Taps.Count; i++)
             {
                 var tap = state.LastDetect.Taps[i];
                 string match = i < state.LastDetect.MatchedParts.Count ? state.LastDetect.MatchedParts[i] : "unknown";
-                rows.Add($"  TAP[{tap.Index}] : {(tap.IdCode.HasValue ? $"0x{tap.IdCode.Value:X8}" : "BYPASS")} -> {c(Green, match)}");
+                string tapLine = $"  TAP[{tap.Index}] : {(tap.IdCode.HasValue ? $"0x{tap.IdCode.Value:X8}" : "BYPASS")} -> {match}";
+                rows.Add(c(Green, PadTruncate(tapLine, w)));
             }
             if (state.LastDetect.Flash is { } fl)
-                rows.Add($"  Flash  : {fl.VendorName} {fl.ModelName} ({fl.SizeBytes / 1024} KiB, SFDP={fl.SfdpDiscovered}, SR=0x{fl.StatusRegister:X2})");
+                rows.Add(PadTruncate($"  Flash  : {fl.VendorName} {fl.ModelName} ({fl.SizeBytes / 1024} KiB, SFDP={fl.SfdpDiscovered}, SR=0x{fl.StatusRegister:X2})", w));
         }
         else if (state.LastDoctor is not null)
         {
-            rows.Add($"  Doctor : {state.LastDoctor.Summary}");
+            rows.Add(PadTruncate($"  Doctor : {state.LastDoctor.Summary}", w));
         }
         else
         {
-            rows.Add(c(Gray, "  No probe run yet. Press [d] to detect JTAG chain & flash or [o] for doctor."));
+            rows.Add(c(Gray, PadTruncate("  No probe run yet. Press [d] to detect JTAG chain & flash or [o] for doctor.", w)));
         }
 
         if (state.LastPlan is not null && rows.Count < maxRows - 1)
         {
             rows.Add(string.Empty);
-            rows.Add(c(Bold + Magenta, "Last Compiled RailwayForge Plan"));
-            rows.Add($"  {PadTruncate(state.LastPlan.Summary, w - 4)}");
+            rows.Add(c(Bold + Magenta, PadTruncate("Last Compiled RailwayForge Plan", w)));
+            rows.Add(PadTruncate($"  {state.LastPlan.Summary}", w));
         }
 
         return rows.Take(maxRows).ToList();
@@ -164,17 +183,20 @@ public static class FpgaTuiRenderer
     private static List<string> RenderCatalog(FpgaTuiState state, HardwareCatalog catalog, int maxRows, int w, Func<string, string, string> c)
     {
         var rows = new List<string>(maxRows);
-        string subBar = $"View: {(state.CatalogKind == TuiCatalogKind.Boards ? c(Bold + Cyan, "[b]Boards") : "[b]Boards")}  " +
-                        $"{(state.CatalogKind == TuiCatalogKind.Cables ? c(Bold + Cyan, "[c]Cables") : "[c]Cables")}  " +
-                        $"{(state.CatalogKind == TuiCatalogKind.Parts ? c(Bold + Cyan, "[a]Parts") : "[a]Parts")}  " +
-                        $"| Filter: '{(string.IsNullOrEmpty(state.CatalogFilter) ? "*" : state.CatalogFilter)}'  ([/] filter, [Enter] select, [Up/Down] move)";
+        string subBarPlain = $"View: [b]Boards  [c]Cables  [a]Parts  | Filter: '{(string.IsNullOrEmpty(state.CatalogFilter) ? "*" : state.CatalogFilter)}'  ([/] filter, [Enter] select, [Up/Down] move)";
+        string subBar = w < subBarPlain.Length
+            ? c(Cyan, PadTruncate(subBarPlain, w))
+            : $"View: {(state.CatalogKind == TuiCatalogKind.Boards ? c(Bold + Cyan, "[b]Boards") : "[b]Boards")}  " +
+              $"{(state.CatalogKind == TuiCatalogKind.Cables ? c(Bold + Cyan, "[c]Cables") : "[c]Cables")}  " +
+              $"{(state.CatalogKind == TuiCatalogKind.Parts ? c(Bold + Cyan, "[a]Parts") : "[a]Parts")}  " +
+              $"| Filter: '{(string.IsNullOrEmpty(state.CatalogFilter) ? "*" : state.CatalogFilter)}'  ([/] filter, [Enter] select, [Up/Down] move)";
         rows.Add(subBar);
 
         var items = GetFilteredCatalogRows(state, catalog);
         int listHeight = Math.Max(1, maxRows - 1);
         if (items.Count == 0)
         {
-            rows.Add(c(Yellow, "  No catalog items match the current filter."));
+            rows.Add(c(Yellow, PadTruncate("  No catalog items match the current filter.", w)));
             return rows;
         }
 
@@ -221,62 +243,62 @@ public static class FpgaTuiRenderer
     {
         var rows = new List<string>(maxRows)
         {
-            c(Bold + Cyan, "Operation Parameters & RailwayForge Preflight"),
-            $"  [e] Image Path : {(string.IsNullOrWhiteSpace(state.ImagePath) ? "(not set)" : state.ImagePath)}",
-            $"  [x] Flash Offs : 0x{state.FlashOffset:X} ({state.FlashOffset} bytes)",
-            $"  [v] Verify     : {state.VerifyAfterWrite}   [k] Bulk Erase: {state.BulkErase}   [y] Dry-Run Only: {state.DryRun}",
-            $"  [p] Compile Plan   [s] Load SRAM   [f] Write Flash   [r] Reset Device",
+            c(Bold + Cyan, PadTruncate("Operation Parameters & RailwayForge Preflight", w)),
+            PadTruncate($"  [e] Image Path : {(string.IsNullOrWhiteSpace(state.ImagePath) ? "(not set)" : state.ImagePath)}", w),
+            PadTruncate($"  [x] Flash Offs : 0x{state.FlashOffset:X} ({state.FlashOffset} bytes)", w),
+            PadTruncate($"  [v] Verify     : {state.VerifyAfterWrite}   [k] Bulk Erase: {state.BulkErase}   [y] Dry-Run Only: {state.DryRun}", w),
+            PadTruncate("  [p] Compile Plan   [P] Flash Plan   [s] Load SRAM   [f] Write Flash   [r] Reset", w),
             string.Empty,
         };
 
         if (state.LastPlan is not null)
         {
-            rows.Add(c(Bold + Magenta, "Compiled Plan:"));
-            rows.Add($"  Operation : {state.LastPlan.Operation} (Tier: {state.LastPlan.RequiredTier})");
-            rows.Add($"  Adapter   : {state.LastPlan.AdapterKey}");
-            rows.Add($"  Target    : {state.LastPlan.Part?.Id ?? state.LastPlan.Board?.FpgaPartPackage ?? "auto"} @ {state.LastPlan.EffectiveClockHz} Hz ({state.LastPlan.Qualification})");
+            rows.Add(c(Bold + Magenta, PadTruncate("Compiled Plan:", w)));
+            rows.Add(PadTruncate($"  Operation : {state.LastPlan.Operation} (Tier: {state.LastPlan.RequiredTier})", w));
+            rows.Add(PadTruncate($"  Adapter   : {state.LastPlan.AdapterKey}", w));
+            rows.Add(PadTruncate($"  Target    : {state.LastPlan.Part?.Id ?? state.LastPlan.Board?.FpgaPartPackage ?? "auto"} @ {state.LastPlan.EffectiveClockHz} Hz ({state.LastPlan.Qualification})", w));
             if (state.LastPlan.PayloadBytes.HasValue)
-                rows.Add($"  Payload   : {state.LastPlan.ImageFormatName}, {state.LastPlan.PayloadBytes} bytes, SHA-256 {state.LastPlan.PayloadSha256?[..Math.Min(16, state.LastPlan.PayloadSha256.Length)]}...");
+                rows.Add(PadTruncate($"  Payload   : {state.LastPlan.ImageFormatName}, {state.LastPlan.PayloadBytes} bytes, SHA-256 {state.LastPlan.PayloadSha256?[..Math.Min(16, state.LastPlan.PayloadSha256.Length)]}...", w));
         }
 
         if (state.LastSramReceipt is not null && rows.Count < maxRows - 2)
         {
-            rows.Add(c(Green, $"Last SRAM Load: part={state.LastSramReceipt.PartId}, IDCODE=0x{state.LastSramReceipt.IdCode:X8}, verified={state.LastSramReceipt.Verified}"));
+            rows.Add(c(Green, PadTruncate($"Last SRAM Load: part={state.LastSramReceipt.PartId}, IDCODE=0x{state.LastSramReceipt.IdCode:X8}, verified={state.LastSramReceipt.Verified}", w)));
         }
         if (state.LastFlashReceipt is not null && rows.Count < maxRows - 1)
         {
-            rows.Add(c(Green, $"Last Flash Write: {state.LastFlashReceipt.BytesWritten} bytes @ 0x{state.LastFlashReceipt.Offset:X}, verified={state.LastFlashReceipt.Verified}"));
+            rows.Add(c(Green, PadTruncate($"Last Flash Write: {state.LastFlashReceipt.BytesWritten} bytes @ 0x{state.LastFlashReceipt.Offset:X}, verified={state.LastFlashReceipt.Verified}", w)));
         }
 
         return rows.Take(maxRows).ToList();
     }
 
-    private static List<string> RenderLogs(FpgaTuiState state, StaticLogRecord[] logs, int maxRows, int w, Func<string, string, string> c)
+    private static List<string> RenderLogs(FpgaTuiState state, TuiLogSnapshot logView, int maxRows, int w, Func<string, string, string> c)
     {
+        var logs = logView.Logs;
         var rows = new List<string>(maxRows);
-        if (!state.LoggingEnabled)
+        if (!logView.LoggingEnabled)
         {
-            rows.Add(c(Yellow + Bold, "LogForge Logging: DISABLED (zero-overhead fast path active)"));
-            rows.Add($"  Press {c(Bold + Cyan, "[g]")} to enable live TUI logging (minimum level: {state.LogMinLevel})");
-            rows.Add(c(Gray, "  CLI flags: --enable-logging | --log-level <trace|debug|info|warn|error>"));
-            rows.Add(c(Gray, "             --log-file <path> | --log-tcp <host:port> | --log-udp <host:port> | --log-filter <spec>"));
+            rows.Add(c(Yellow + Bold, PadTruncate("LogForge Logging: DISABLED (zero-overhead fast path active)", w)));
+            rows.Add(PadTruncate($"  Press [g] to enable live TUI logging (minimum level: {logView.LogMinLevel})", w));
+            rows.Add(c(Gray, PadTruncate("  CLI flags: --enable-logging | --log-level <trace|debug|info|warn|error>", w)));
+            rows.Add(c(Gray, PadTruncate("             --log-file <path> | --log-tcp <host:port> | --log-udp <host:port> | --log-filter <spec>", w)));
             if (logs.Length > 0 && rows.Count < maxRows)
             {
                 rows.Add(string.Empty);
                 if (rows.Count < maxRows)
-                    rows.Add(c(Dim, $"  Buffered historical records: {logs.Length} ([u] clear)"));
+                    rows.Add(c(Dim, PadTruncate($"  Buffered historical records: {logs.Length} ([u] clear)", w)));
                 _ = AppendLogLines(rows, state, logs, maxRows - rows.Count, w, c, showFocusMarker: false);
             }
             return rows.Take(maxRows).ToList();
         }
 
-        string pauseStatus = state.LogPaused
-            ? " | " + c(Bold + Yellow, $"PAUSED (+{state.BufferedWhilePausedCount} buffered)")
-            : string.Empty;
-        string filterLabel = string.IsNullOrEmpty(state.LogSearchFilter) ? "*" : state.LogSearchFilter;
-        rows.Add($"LogForge Live Stream | Level: {c(Bold + Cyan, state.LogMinLevel.ToString())} | Filter: '{filterLabel}' | Total: {logs.Length}{pauseStatus}");
+        string filterLabel = string.IsNullOrEmpty(logView.LogSearchFilter) ? "*" : logView.LogSearchFilter;
+        string pausedText = logView.LogPaused ? $" | PAUSED (+{logView.BufferedWhilePausedCount} buffered)" : string.Empty;
+        string headerText = $"LogForge Live Stream | Level: {logView.LogMinLevel} | Filter: '{filterLabel}' | Total: {logs.Length}{pausedText}";
+        rows.Add(c(Cyan, PadTruncate(headerText, w)));
 
-        string sinksSummary = FormatExternalSinksSummary(state.ActiveLogOptions);
+        string sinksSummary = FormatExternalSinksSummary(logView.ActiveLogOptions);
         string hotkeyRow = "[g] Off  [Space] Pause  [/] Search  [l] Level  [b] Backtrace  [Enter] Details  [u] Clear";
         if (!string.IsNullOrEmpty(sinksSummary))
             hotkeyRow += $" | Sinks: {sinksSummary}";

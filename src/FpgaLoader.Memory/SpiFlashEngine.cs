@@ -1,6 +1,9 @@
+using System.Buffers;
+using System.Threading.Channels;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
+using FpgaLoader.Abstractions.Simd;
 using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Catalog;
 using RailwayForge;
@@ -50,6 +53,16 @@ public sealed class SpiFlashEngine
     private const byte CmdPageProgram4B = 0x12;
     private const byte CmdBulkErase = 0xC7;
     private const byte CmdEnter4B = 0xB7;
+    private const byte CmdExit4B = 0xE9;
+
+    private static readonly byte[] CmdReadJedecBytes = [CmdReadJedecId];
+    private static readonly byte[] CmdReadSfdpBytes = [CmdReadSfdp, 0x00, 0x00, 0x00, 0x00];
+    private static readonly byte[] CmdReadStatus1Bytes = [CmdReadStatus1];
+    private static readonly byte[] CmdWriteEnableBytes = [CmdWriteEnable];
+    private static readonly byte[] CmdGlobalBlockUnlockBytes = [CmdGlobalBlockUnlock];
+    private static readonly byte[] CmdBulkEraseBytes = [CmdBulkErase];
+    private static readonly byte[] CmdEnter4BBytes = [CmdEnter4B];
+    private static readonly byte[] CmdExit4BBytes = [CmdExit4B];
 
     private readonly ISpiTransport spi;
     private readonly HardwareCatalog catalog;
@@ -63,7 +76,7 @@ public sealed class SpiFlashEngine
 
     /// <summary>Probes JEDEC ID, optional JESD216 SFDP table, and status register read-only.</summary>
     public ValueTask<CommandResult<SpiFlashGeometry>> DetectAsync(CancellationToken cancellationToken) =>
-        spi.TransferAsync(new byte[] { CmdReadJedecId }, 3, SpiTransferMode.Single, cancellationToken)
+        spi.TransferAsync(CmdReadJedecBytes, 3, SpiTransferMode.Single, cancellationToken)
             .EnsureAsync(
                 id => id.Length >= 3
                       && !(id[0] == 0xFF && id[1] == 0xFF && id[2] == 0xFF)
@@ -78,12 +91,12 @@ public sealed class SpiFlashEngine
                 ushort typeCap = (ushort)((type << 8) | cap);
 
                 var quirk = catalog.FindFlashQuirk(mfg, typeCap);
-                byte sr = (await spi.TransferAsync(new byte[] { CmdReadStatus1 }, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false))
+                byte sr = (await spi.TransferAsync(CmdReadStatus1Bytes, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false))
                     .Map(rx => rx.Length >= 1 ? rx[0] : (byte)0)
                     .Recover((byte)0);
 
                 // Try JESD216 SFDP (0x5A + 3-byte addr 0x000000 + 1 dummy byte)
-                SfdpParameters? sfdp = (await spi.TransferAsync(new byte[] { CmdReadSfdp, 0x00, 0x00, 0x00, 0x00 }, 256, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false))
+                SfdpParameters? sfdp = (await spi.TransferAsync(CmdReadSfdpBytes, 256, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false))
                     .Bind(buf => SfdpParser.Parse(buf))
                     .Map(p => (SfdpParameters?)p)
                     .Recover((SfdpParameters?)null);
@@ -94,7 +107,13 @@ public sealed class SpiFlashEngine
 
                 int pageSize = quirk?.PageSizeBytes ?? sfdp?.PageSizeBytes ?? 256;
                 int sectorSize = quirk?.SectorSizeBytes ?? (sfdp?.EraseTypes.FirstOrDefault()?.SizeBytes ?? 4096);
-                byte sectorOpcode = sfdp?.EraseTypes.FirstOrDefault(e => e.SizeBytes == sectorSize)?.Opcode ?? (byte)0x20;
+                byte defaultSectorOpcode = sectorSize switch
+                {
+                    65536 => 0xD8,
+                    32768 => 0x52,
+                    _ => 0x20,
+                };
+                byte sectorOpcode = sfdp?.EraseTypes.FirstOrDefault(e => e.SizeBytes == sectorSize)?.Opcode ?? defaultSectorOpcode;
                 bool supports4B = quirk?.Supports4ByteAddressing ?? (sfdp?.Supports4ByteAddressing ?? (sizeBytes > 16 * 1024 * 1024));
 
                 return CommandResult<SpiFlashGeometry>.Ok(new SpiFlashGeometry(
@@ -121,11 +140,13 @@ public sealed class SpiFlashEngine
         bool bulkErase)
     {
         Result<SpiFlashWritePlan, CommandError> res = new Result<SpiFlashGeometry, CommandError>(geometry)
+            .Ensure(g => g.SectorSizeBytes > 0 && g.PageSizeBytes > 0,
+                CommandError.Validation("invalid_flash_geometry", "Flash page and sector sizes must be positive."))
             .Ensure(_ => offset >= 0 && payloadBytes > 0,
                 CommandError.Validation("invalid_flash_range", "Flash offset must be >= 0 and length > 0."))
-            .Ensure(g => offset + payloadBytes <= g.SizeBytes,
+            .Ensure(g => offset <= g.SizeBytes && payloadBytes <= g.SizeBytes - offset,
                 g => CommandError.Validation("flash_range_overflow",
-                    $"Range [0x{offset:X}, 0x{offset + payloadBytes:X}) exceeds flash size {g.SizeBytes} bytes."))
+                    $"Range [0x{offset:X}, +{payloadBytes}) exceeds flash size {g.SizeBytes} bytes."))
             .Ensure(g => !(g.SizeBytes > 16 * 1024 * 1024 && !g.Supports4ByteAddressing),
                 g => CommandError.Validation("flash_4byte_unsupported",
                     $"Flash exceeds 16 MiB ({g.SizeBytes} bytes) but does not declare 4-byte addressing."))
@@ -136,12 +157,13 @@ public sealed class SpiFlashEngine
                 {
                     long sectorSize = g.SectorSizeBytes;
                     long firstSector = (offset / sectorSize) * sectorSize;
-                    long end = offset + payloadBytes;
+                    long end = checked(offset + payloadBytes);
                     for (long addr = firstSector; addr < end; addr += sectorSize)
                         erases.Add((addr, (int)sectorSize, g.SectorEraseOpcode));
                 }
 
-                int pages = (int)((payloadBytes + g.PageSizeBytes - 1) / g.PageSizeBytes);
+                long pageCount = checked((payloadBytes + g.PageSizeBytes - 1) / g.PageSizeBytes);
+                int pages = checked((int)Math.Min(int.MaxValue, pageCount));
                 return new SpiFlashWritePlan(offset, payloadBytes, bulkErase, erases, pages);
             });
 
@@ -156,33 +178,113 @@ public sealed class SpiFlashEngine
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
-        if (offset < 0 || length <= 0 || offset + length > geometry.SizeBytes)
+        if (offset < 0 || length <= 0 || offset > geometry.SizeBytes || length > geometry.SizeBytes - offset)
             return CommandResult<byte[]>.Fail(CommandError.Validation("invalid_flash_read_range", "Read range exceeds flash bounds."));
 
         bool use4B = offset + length > 16 * 1024 * 1024;
+        bool entered4B = false;
         if (use4B)
         {
-            var enter4B = await spi.TransferAsync(new byte[] { CmdEnter4B }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
             if (enter4B.IsFailure) return CommandResult<byte[]>.Fail(enter4B.Error!);
+            entered4B = true;
         }
 
-        byte[] output = new byte[length];
-        const int chunkMax = 4096;
-        int done = 0;
-        while (done < length)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int chunk = Math.Min(chunkMax, length - done);
-            byte[] cmd = BuildAddressCommand(use4B ? CmdReadData4B : CmdReadData3B, offset + done, use4B);
-            var rx = await spi.TransferAsync(cmd, chunk, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (rx.IsFailure)
-                return CommandResult<byte[]>.Fail(rx.Error!);
-            rx.Value!.AsSpan(0, chunk).CopyTo(output.AsSpan(done));
-            done += chunk;
-            progress?.Report(new ProgrammingProgress(OperationPhase.Dumping, done, length, $"Reading flash {done}/{length} bytes"));
+            byte[] output = new byte[length];
+            const int chunkMax = 4096;
+            int done = 0;
+            while (done < length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int chunk = Math.Min(chunkMax, length - done);
+                byte[] cmd = BuildAddressCommand(use4B ? CmdReadData4B : CmdReadData3B, offset + done, use4B);
+                var rx = await spi.TransferAsync(cmd, chunk, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (rx.IsFailure)
+                    return CommandResult<byte[]>.Fail(rx.Error!);
+                if (rx.Value!.Length < chunk)
+                {
+                    return CommandResult<byte[]>.Fail(CommandError.Execution("short_spi_read",
+                        $"SPI read at 0x{offset + done:X} returned {rx.Value.Length} bytes, expected {chunk}."));
+                }
+                rx.Value.AsSpan(0, chunk).CopyTo(output.AsSpan(done));
+                done += chunk;
+                progress?.Report(new ProgrammingProgress(OperationPhase.Dumping, done, length, $"Reading flash {done}/{length} bytes"));
+            }
+
+            return CommandResult<byte[]>.Ok(output);
+        }
+        finally
+        {
+            if (entered4B)
+                await TryExit4ByteModeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Streams flash chunks into a bounded <see cref="ChannelWriter{T}"/> for overlapped I/O and hashing.
+    /// Always completes the writer upon completion, failure, or cancellation.
+    /// </summary>
+    public async Task<CommandResult<Unit>> StreamReadToChannelAsync(
+        SpiFlashGeometry geometry,
+        long offset,
+        int length,
+        ChannelWriter<byte[]> writer,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(geometry);
+        ArgumentNullException.ThrowIfNull(writer);
+
+        if (offset < 0 || length <= 0 || offset > geometry.SizeBytes || length > geometry.SizeBytes - offset)
+        {
+            writer.TryComplete();
+            return CommandResult<Unit>.Fail(CommandError.Validation("invalid_flash_read_range", "Read range exceeds flash bounds."));
         }
 
-        return CommandResult<byte[]>.Ok(output);
+        bool entered4B = false;
+        try
+        {
+            bool use4B = offset + length > 16 * 1024 * 1024;
+            if (use4B)
+            {
+                var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (enter4B.IsFailure)
+                    return CommandResult<Unit>.Fail(enter4B.Error!);
+                entered4B = true;
+            }
+
+            const int chunkMax = 4096;
+            int done = 0;
+            while (done < length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int chunk = Math.Min(chunkMax, length - done);
+                byte[] cmd = BuildAddressCommand(use4B ? CmdReadData4B : CmdReadData3B, offset + done, use4B);
+                var rx = await spi.TransferAsync(cmd, chunk, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (rx.IsFailure)
+                    return CommandResult<Unit>.Fail(rx.Error!);
+                if (rx.Value!.Length < chunk)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.Execution("short_spi_read",
+                        $"SPI read at 0x{offset + done:X} returned {rx.Value.Length} bytes, expected {chunk}."));
+                }
+
+                byte[] slice = rx.Value.Length == chunk ? rx.Value : rx.Value.AsSpan(0, chunk).ToArray();
+                await writer.WriteAsync(slice, cancellationToken).ConfigureAwait(false);
+                done += chunk;
+                progress?.Report(new ProgrammingProgress(OperationPhase.Dumping, done, length, $"Reading flash {done}/{length} bytes"));
+            }
+
+            return CommandResult<Unit>.Ok(Unit.Value);
+        }
+        finally
+        {
+            if (entered4B)
+                await TryExit4ByteModeAsync().ConfigureAwait(false);
+            writer.TryComplete();
+        }
     }
 
     /// <summary>Erases the planned flash sectors or full chip.</summary>
@@ -201,9 +303,9 @@ public sealed class SpiFlashEngine
 
         if (plan.BulkErase)
         {
-            var wren = await spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
             if (wren.IsFailure) return CommandResult<Unit>.Fail(wren.Error!);
-            var bulk = await spi.TransferAsync(new byte[] { CmdBulkErase }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            var bulk = await spi.TransferAsync(CmdBulkEraseBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
             if (bulk.IsFailure)
             {
                 return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_bulk_erase_ambiguous",
@@ -218,37 +320,64 @@ public sealed class SpiFlashEngine
         }
 
         bool use4B = plan.Offset + plan.PayloadBytes > 16 * 1024 * 1024;
-        long? lastConfirmed = null;
-        for (int i = 0; i < plan.EraseOperations.Count; i++)
+        bool entered4B = false;
+        if (use4B)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (addr, size, opcode) = plan.EraseOperations[i];
-            var wren = await spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (wren.IsFailure)
-                return UnknownIfMutated(lastConfirmed, "flash.erase", plan.Offset, plan.PayloadBytes, wren.Error!);
-
-            byte[] cmd = BuildAddressCommand(opcode, addr, use4B);
-            var eraseRes = await spi.TransferAsync(cmd, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (eraseRes.IsFailure)
-            {
-                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_sector_erase_ambiguous",
-                    $"Sector erase at 0x{addr:X} failed after dispatch: {eraseRes.Error!.Message}",
-                    new RecoveryReport("flash.erase", addr, size, lastConfirmed,
-                        "Read affected sector before retrying; do not auto-replay.")));
-            }
-
-            var wait = await WaitReadyAsync("flash.erase", addr, size, lastConfirmed, cancellationToken).ConfigureAwait(false);
-            if (wait.IsFailure) return wait;
-            lastConfirmed = addr + size;
-            progress?.Report(new ProgrammingProgress(OperationPhase.Erasing, i + 1, plan.EraseOperations.Count,
-                $"Erased sector {i + 1}/{plan.EraseOperations.Count}"));
+            var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            if (enter4B.IsFailure) return CommandResult<Unit>.Fail(enter4B.Error!);
+            entered4B = true;
         }
 
-        return CommandResult<Unit>.Ok(Unit.Value);
+        long? lastConfirmed = null;
+        try
+        {
+            for (int i = 0; i < plan.EraseOperations.Count; i++)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    if (lastConfirmed.HasValue)
+                    {
+                        return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_erase_cancelled",
+                            $"Sector erase cancelled after erasing up to 0x{lastConfirmed.Value:X}.",
+                            new RecoveryReport("flash.erase", lastConfirmed.Value, plan.PayloadBytes, lastConfirmed,
+                                "Inspect partially erased sectors before retrying.")));
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                var (addr, size, opcode) = plan.EraseOperations[i];
+                var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (wren.IsFailure)
+                    return UnknownIfMutated(lastConfirmed, "flash.erase", plan.Offset, plan.PayloadBytes, wren.Error!);
+
+                byte[] cmd = BuildAddressCommand(opcode, addr, use4B);
+                var eraseRes = await spi.TransferAsync(cmd, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (eraseRes.IsFailure)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_sector_erase_ambiguous",
+                        $"Sector erase at 0x{addr:X} failed after dispatch: {eraseRes.Error!.Message}",
+                        new RecoveryReport("flash.erase", addr, size, lastConfirmed,
+                            "Read affected sector before retrying; do not auto-replay.")));
+                }
+
+                var wait = await WaitReadyAsync("flash.erase", addr, size, lastConfirmed, cancellationToken).ConfigureAwait(false);
+                if (wait.IsFailure) return wait;
+                lastConfirmed = addr + size;
+                progress?.Report(new ProgrammingProgress(OperationPhase.Erasing, i + 1, plan.EraseOperations.Count,
+                    $"Erased sector {i + 1}/{plan.EraseOperations.Count}"));
+            }
+
+            return CommandResult<Unit>.Ok(Unit.Value);
+        }
+        finally
+        {
+            if (entered4B)
+                await TryExit4ByteModeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <summary>Erases, programs, and optionally verifies <paramref name="payload"/> in flash (FPL-002, FPL-007).</summary>
-    public ValueTask<CommandResult<Unit>> WriteAndVerifyAsync(
+    public async ValueTask<CommandResult<Unit>> WriteAndVerifyAsync(
         SpiFlashGeometry geometry,
         long offset,
         ReadOnlyMemory<byte> payload,
@@ -258,16 +387,90 @@ public sealed class SpiFlashEngine
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
+        var planRes = PlanWrite(geometry, offset, payload.Length, bulkErase);
+        if (planRes.IsFailure) return CommandResult<Unit>.Fail(planRes.Error!);
+        var plan = planRes.Value!;
+
+        // Preserve any non-0xFF adjacent data inside unaligned boundary sectors prior to erase.
+        byte[]? preservedPrefix = null;
+        byte[]? preservedSuffix = null;
+        long prefixOffset = 0;
+        long suffixOffset = 0;
+        if (!bulkErase && plan.EraseOperations.Count > 0)
+        {
+            long firstSector = plan.EraseOperations[0].Address;
+            if (offset > firstSector)
+            {
+                int prefixLen = (int)(offset - firstSector);
+                var preRead = await ReadAsync(geometry, firstSector, prefixLen, null, cancellationToken).ConfigureAwait(false);
+                if (preRead.IsFailure) return CommandResult<Unit>.Fail(preRead.Error!);
+                if (!BitstreamSimd.IsAllErased(preRead.Value))
+                {
+                    preservedPrefix = preRead.Value;
+                    prefixOffset = firstSector;
+                }
+            }
+
+            var lastSector = plan.EraseOperations[^1];
+            long writeEnd = offset + payload.Length;
+            long lastSectorEnd = lastSector.Address + lastSector.SizeBytes;
+            if (writeEnd < lastSectorEnd)
+            {
+                int suffixLen = (int)(lastSectorEnd - writeEnd);
+                var sufRead = await ReadAsync(geometry, writeEnd, suffixLen, null, cancellationToken).ConfigureAwait(false);
+                if (sufRead.IsFailure) return CommandResult<Unit>.Fail(sufRead.Error!);
+                if (!BitstreamSimd.IsAllErased(sufRead.Value))
+                {
+                    preservedSuffix = sufRead.Value;
+                    suffixOffset = writeEnd;
+                }
+            }
+        }
+
+        var eraseRes = await EraseAsync(geometry, plan, unprotectFirst, progress, cancellationToken).ConfigureAwait(false);
+        if (eraseRes.IsFailure) return eraseRes;
+
         bool use4B = offset + payload.Length > 16 * 1024 * 1024;
-        return PlanWrite(geometry, offset, payload.Length, bulkErase)
-            .BindValueTaskAsync(plan => EraseAsync(geometry, plan, unprotectFirst, progress, cancellationToken))
-            .BindAsync(_ => use4B
-                ? spi.TransferAsync(new byte[] { CmdEnter4B }, 0, SpiTransferMode.Single, cancellationToken).MapAsync(_ => Unit.Value)
-                : ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value)))
-            .BindAsync(_ => ProgramPagesAsync(geometry, offset, payload, use4B, progress, cancellationToken))
-            .BindAsync(_ => verify
-                ? VerifyFlashAsync(geometry, offset, payload, progress, cancellationToken)
-                : ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value)));
+        bool entered4B = false;
+        if (use4B)
+        {
+            var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            if (enter4B.IsFailure)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_enter4b_after_erase",
+                    $"Sectors were erased, but Enter-4-Byte command failed: {enter4B.Error!.Message}",
+                    new RecoveryReport("flash.write", offset, payload.Length, null, "Re-probe flash and inspect erased range.")));
+            }
+            entered4B = true;
+        }
+
+        try
+        {
+            if (preservedPrefix is not null)
+            {
+                var preWr = await ProgramPagesAsync(geometry, prefixOffset, preservedPrefix, use4B, erasedPrior: true, null, cancellationToken).ConfigureAwait(false);
+                if (preWr.IsFailure) return preWr;
+            }
+
+            var wrRes = await ProgramPagesAsync(geometry, offset, payload, use4B, erasedPrior: true, progress, cancellationToken).ConfigureAwait(false);
+            if (wrRes.IsFailure) return wrRes;
+
+            if (preservedSuffix is not null)
+            {
+                var sufWr = await ProgramPagesAsync(geometry, suffixOffset, preservedSuffix, use4B, erasedPrior: true, null, cancellationToken).ConfigureAwait(false);
+                if (sufWr.IsFailure) return sufWr;
+            }
+
+            if (verify)
+                return await VerifyFlashAsync(geometry, offset, payload, progress, cancellationToken).ConfigureAwait(false);
+
+            return CommandResult<Unit>.Ok(Unit.Value);
+        }
+        finally
+        {
+            if (entered4B)
+                await TryExit4ByteModeAsync().ConfigureAwait(false);
+        }
     }
 
     private async ValueTask<CommandResult<Unit>> ProgramPagesAsync(
@@ -275,84 +478,164 @@ public sealed class SpiFlashEngine
         long offset,
         ReadOnlyMemory<byte> payload,
         bool use4B,
+        bool erasedPrior,
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
         int pos = 0;
         long? lastConfirmed = null;
-        while (pos < payload.Length)
+        int maxPacketLen = (use4B ? 5 : 4) + geometry.PageSizeBytes;
+        byte[] packet = ArrayPool<byte>.Shared.Rent(maxPacketLen);
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            long currentAddr = offset + pos;
-            int pageRemain = geometry.PageSizeBytes - (int)(currentAddr % geometry.PageSizeBytes);
-            int chunk = Math.Min(pageRemain, payload.Length - pos);
-
-            var wren = await spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (wren.IsFailure)
-                return UnknownIfMutated(lastConfirmed, "flash.write", currentAddr, chunk, wren.Error!);
-
-            byte[] header = BuildAddressCommand(use4B ? CmdPageProgram4B : CmdPageProgram3B, currentAddr, use4B);
-            byte[] packet = new byte[header.Length + chunk];
-            header.CopyTo(packet, 0);
-            payload.Span.Slice(pos, chunk).CopyTo(packet.AsSpan(header.Length));
-
-            var prog = await spi.TransferAsync(packet, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (prog.IsFailure)
+            while (pos < payload.Length)
             {
-                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_program_ambiguous",
-                    $"Page program at 0x{currentAddr:X} failed after dispatch: {prog.Error!.Message}",
-                    new RecoveryReport("flash.write", currentAddr, chunk, lastConfirmed,
-                        "Verify written range with readback before re-erasing and reprogramming.")));
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    if (erasedPrior || lastConfirmed.HasValue)
+                    {
+                        return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_write_cancelled",
+                            $"Flash programming cancelled at 0x{offset + pos:X}.",
+                            new RecoveryReport("flash.write", offset + pos, payload.Length - pos, lastConfirmed,
+                                "Verify partially programmed flash contents before re-erasing.")));
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                long currentAddr = offset + pos;
+                int pageRemain = geometry.PageSizeBytes - (int)(currentAddr % geometry.PageSizeBytes);
+                int chunk = Math.Min(pageRemain, payload.Length - pos);
+
+                // Sectors/chip were just erased to 0xFF; blank-check with SIMD and skip programming all-0xFF pages.
+                ReadOnlySpan<byte> slice = payload.Span.Slice(pos, chunk);
+                if (BitstreamSimd.IsAllErased(slice))
+                {
+                    pos += chunk;
+                    lastConfirmed = offset + pos;
+                    progress?.Report(new ProgrammingProgress(OperationPhase.Writing, pos, payload.Length,
+                        $"Skipped blank page {pos}/{payload.Length} bytes"));
+                    continue;
+                }
+
+                var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (wren.IsFailure)
+                    return UnknownIfMutated(erasedPrior ? offset : lastConfirmed, "flash.write", currentAddr, chunk, wren.Error!);
+
+                byte[] header = BuildAddressCommand(use4B ? CmdPageProgram4B : CmdPageProgram3B, currentAddr, use4B);
+                int packetLen = header.Length + chunk;
+                header.CopyTo(packet, 0);
+                slice.CopyTo(packet.AsSpan(header.Length));
+
+                var prog = await spi.TransferAsync(packet.AsMemory(0, packetLen), 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (prog.IsFailure)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_program_ambiguous",
+                        $"Page program at 0x{currentAddr:X} failed after dispatch: {prog.Error!.Message}",
+                        new RecoveryReport("flash.write", currentAddr, chunk, lastConfirmed,
+                            "Verify written range with readback before re-erasing and reprogramming.")));
+                }
+
+                var wait = await WaitReadyAsync("flash.write", currentAddr, chunk, lastConfirmed, cancellationToken).ConfigureAwait(false);
+                if (wait.IsFailure) return wait;
+
+                pos += chunk;
+                lastConfirmed = offset + pos;
+                progress?.Report(new ProgrammingProgress(OperationPhase.Writing, pos, payload.Length,
+                    $"Programmed {pos}/{payload.Length} bytes"));
             }
 
-            var wait = await WaitReadyAsync("flash.write", currentAddr, chunk, lastConfirmed, cancellationToken).ConfigureAwait(false);
-            if (wait.IsFailure) return wait;
-
-            pos += chunk;
-            lastConfirmed = offset + pos;
-            progress?.Report(new ProgrammingProgress(OperationPhase.Writing, pos, payload.Length,
-                $"Programmed {pos}/{payload.Length} bytes"));
+            return CommandResult<Unit>.Ok(Unit.Value);
         }
-
-        return CommandResult<Unit>.Ok(Unit.Value);
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(packet);
+        }
     }
 
-    private ValueTask<CommandResult<Unit>> VerifyFlashAsync(
+    private async ValueTask<CommandResult<Unit>> VerifyFlashAsync(
         SpiFlashGeometry geometry,
         long offset,
         ReadOnlyMemory<byte> payload,
         IProgress<ProgrammingProgress>? progress,
-        CancellationToken cancellationToken) =>
-        ReadAsync(geometry, offset, payload.Length, progress, cancellationToken)
-            .BindAsync(actual =>
-            {
-                ReadOnlySpan<byte> expected = payload.Span;
-                for (int i = 0; i < expected.Length; i++)
-                {
-                    if (expected[i] != actual[i])
-                    {
-                        return ValueTask.FromResult(CommandResult<Unit>.Fail(CommandError.Execution("flash_verify_mismatch",
-                            $"Verification mismatch at offset 0x{offset + i:X} (expected 0x{expected[i]:X2}, read 0x{actual[i]:X2}).")));
-                    }
-                }
-                progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, payload.Length, payload.Length, "Flash verification passed"));
-                return ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value));
-            });
+        CancellationToken cancellationToken)
+    {
+        var rd = await ReadAsync(geometry, offset, payload.Length, progress, cancellationToken).ConfigureAwait(false);
+        if (rd.IsFailure)
+        {
+            return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_verify_read_failed",
+                $"Flash was written, but verification readback failed: {rd.Error!.Message}",
+                new RecoveryReport("flash.write", offset, payload.Length, offset + payload.Length,
+                    "Flash contents may be valid; re-read to verify before re-erasing.")));
+        }
 
-    /// <summary>Sets or clears block protection (including SST26 global block unlock).</summary>
-    public ValueTask<CommandResult<Unit>> SetProtectionAsync(
+        byte[] actual = rd.Value!;
+        int mismatchIdx = BitstreamSimd.IndexOfFirstMismatch(payload.Span, actual);
+        if (mismatchIdx >= 0)
+        {
+            byte exp = mismatchIdx < payload.Length ? payload.Span[mismatchIdx] : (byte)0;
+            byte got = mismatchIdx < actual.Length ? actual[mismatchIdx] : (byte)0;
+            return CommandResult<Unit>.Fail(CommandError.Execution("flash_verify_mismatch",
+                $"Verification mismatch at offset 0x{offset + mismatchIdx:X} (expected 0x{exp:X2}, read 0x{got:X2})."));
+        }
+
+        progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, payload.Length, payload.Length, "Flash verification passed"));
+        return CommandResult<Unit>.Ok(Unit.Value);
+    }
+
+    /// <summary>Sets or clears block protection (including SST26 global block unlock) while preserving non-BP status bits.</summary>
+    public async ValueTask<CommandResult<Unit>> SetProtectionAsync(
         SpiFlashGeometry geometry,
         bool protect,
         CancellationToken cancellationToken)
     {
-        byte targetSr = protect ? (byte)0x1C : (byte)0x00;
-        return spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken)
-            .BindAsync(_ => !protect && geometry.RequiresGlobalBlockUnlock
-                ? spi.TransferAsync(new byte[] { CmdGlobalBlockUnlock }, 0, SpiTransferMode.Single, cancellationToken)
-                : ValueTask.FromResult(CommandResult<byte[]>.Ok([])))
-            .BindAsync(_ => spi.TransferAsync(new byte[] { CmdWriteEnable }, 0, SpiTransferMode.Single, cancellationToken))
-            .BindAsync(_ => spi.TransferAsync(new byte[] { CmdWriteStatus1, targetSr }, 0, SpiTransferMode.Single, cancellationToken))
-            .BindAsync(_ => WaitReadyAsync("flash.protect", 0, 0, null, cancellationToken));
+        var srRes = await spi.TransferAsync(CmdReadStatus1Bytes, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        if (srRes.IsFailure) return CommandResult<Unit>.Fail(srRes.Error!);
+        byte currentSr = srRes.Value!.Length > 0 ? srRes.Value[0] : (byte)0;
+
+        var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        if (wren.IsFailure) return CommandResult<Unit>.Fail(wren.Error!);
+
+        bool unlocked = false;
+        if (!protect && geometry.RequiresGlobalBlockUnlock)
+        {
+            var ulk = await spi.TransferAsync(CmdGlobalBlockUnlockBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            if (ulk.IsFailure) return CommandResult<Unit>.Fail(ulk.Error!);
+            unlocked = true;
+        }
+
+        // Preserve non-BP bits (e.g., Quad Enable bit 6 on Macronix/ISSI and SRP0 bit 7); update BP0..BP2 (0x1C).
+        byte targetSr = (byte)((currentSr & ~0x1C) | (protect ? 0x1C : 0x00));
+        var wren2 = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        if (wren2.IsFailure)
+        {
+            return CommandResult<Unit>.Fail(unlocked
+                ? CommandError.UnknownOutcome("flash_protect_wren_failed",
+                    $"Write-enable before WRSR failed after global block unlock: {wren2.Error!.Message}",
+                    new RecoveryReport("flash.protect", 0, 0, null, "Re-read flash status register and protection lock state."))
+                : wren2.Error!);
+        }
+
+        var wrsr = await spi.TransferAsync(new byte[] { CmdWriteStatus1, targetSr }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        if (wrsr.IsFailure)
+        {
+            return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wrsr_ambiguous",
+                $"WRSR failed after dispatch: {wrsr.Error!.Message}",
+                new RecoveryReport("flash.protect", 0, 0, null, "Re-read flash status register 1 to verify protection bits.")));
+        }
+
+        return await WaitReadyAsync("flash.protect", 0, 0, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask TryExit4ByteModeAsync()
+    {
+        try
+        {
+            _ = await spi.TransferAsync(CmdExit4BBytes, 0, SpiTransferMode.Single, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // Best-effort cleanup exit from 4-byte mode.
+        }
     }
 
     private async ValueTask<CommandResult<Unit>> WaitReadyAsync(
@@ -365,15 +648,16 @@ public sealed class SpiFlashEngine
         for (int attempt = 0; attempt < 5000; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var sr = await spi.TransferAsync(new byte[] { CmdReadStatus1 }, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (sr.IsFailure)
+            var sr = await spi.TransferAsync(CmdReadStatus1Bytes, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            if (sr.IsFailure || sr.Value!.Length == 0)
             {
+                string reason = sr.IsFailure ? sr.Error!.Message : "Empty RDSR response.";
                 return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wip_poll_failed",
-                    $"Status polling failed during {opName} at 0x{addr:X}: {sr.Error!.Message}",
+                    $"Status polling failed during {opName} at 0x{addr:X}: {reason}",
                     new RecoveryReport(opName, addr, len, lastConfirmed,
                         "Hardware state is ambiguous; probe device and read back range before retrying.")));
             }
-            if ((sr.Value![0] & 0x01) == 0)
+            if ((sr.Value[0] & 0x01) == 0)
                 return CommandResult<Unit>.Ok(Unit.Value);
         }
 

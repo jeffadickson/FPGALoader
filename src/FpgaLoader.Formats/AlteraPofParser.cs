@@ -52,7 +52,11 @@ public static class AlteraPofParser
             }
         }
 
-        byte[] bytes = dataPayload.Count > 0 ? dataPayload.ToArray() : data.ToArray();
+        if (dataPayload.Count == 0)
+            return CommandResult<ParsedImage>.Fail(CommandError.Validation("missing_pof_data",
+                "POF container contains no 0x0011 bitstream payload packet."));
+
+        byte[] bytes = dataPayload.ToArray();
         var segments = new[] { new ImageSegment(0, bytes) };
         return CommandResult<ParsedImage>.Ok(new ParsedImage(
             Format: ImageFormat.AlteraPof,

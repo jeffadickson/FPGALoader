@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
@@ -24,8 +25,12 @@ namespace FpgaLoader.Commands;
 /// </summary>
 public sealed class ProgrammerService
 {
+    private const int MaxCatalogOverlayBytes = 8 * 1024 * 1024;
     private readonly HostAuthorizationPolicy authPolicy;
     private readonly Func<AdapterConnectionOptions, SimulatedSessionContext>? simulatedFactory;
+    private readonly string? workspaceRoot;
+    private readonly bool allowDumpOverwrite;
+    private readonly string? trustedCatalogOverlayPath;
 
     /// <summary>Shared command registry populated with all 16 programmer commands.</summary>
     public CommandRegistry Registry { get; } = new();
@@ -37,11 +42,17 @@ public sealed class ProgrammerService
     public ProgrammerService(
         HostAuthorizationPolicy? authorizationPolicy = null,
         AdapterSessionPool? adapterPool = null,
-        Func<AdapterConnectionOptions, SimulatedSessionContext>? simulatedFactory = null)
+        Func<AdapterConnectionOptions, SimulatedSessionContext>? simulatedFactory = null,
+        string? workspaceRoot = null,
+        bool allowDumpOverwrite = true,
+        string? trustedCatalogOverlayPath = null)
     {
         authPolicy = authorizationPolicy ?? HostAuthorizationPolicy.InteractiveCli;
         AdapterPool = adapterPool ?? new AdapterSessionPool();
         this.simulatedFactory = simulatedFactory;
+        this.workspaceRoot = string.IsNullOrWhiteSpace(workspaceRoot) ? null : Path.GetFullPath(workspaceRoot);
+        this.allowDumpOverwrite = allowDumpOverwrite;
+        this.trustedCatalogOverlayPath = string.IsNullOrWhiteSpace(trustedCatalogOverlayPath) ? null : Path.GetFullPath(trustedCatalogOverlayPath);
 
         RegisterAllCommands();
     }
@@ -54,93 +65,251 @@ public sealed class ProgrammerService
     private void RegisterAllCommands()
     {
         Registry.Register(new DelegateCommand<CatalogListRequest, CatalogListResponse>(
+            authPolicy,
             new("catalog.list", "catalog", "List boards, cables, or FPGA parts from the hardware catalog.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-003"]),
-            (req, _) => Task.FromResult(ListCatalog(req))));
+            ListCatalogAsync));
 
         Registry.Register(new DelegateCommand<UsbScanRequest, UsbDeviceInfo[]>(
+            authPolicy,
             new("usb.scan", "usb", "Scan local USB buses for recognized FPGA programmer cables.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-008"]),
-            (req, _) => Task.FromResult(ScanUsb(req))));
+            ScanUsbAsync));
 
         Registry.Register(new DelegateCommand<AdapterConnectionOptions, DoctorReport>(
+            authPolicy,
             new("doctor.check", "doctor", "Verify adapter connectivity and read-only JTAG chain IDCODEs.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-001", "FPL-005"]),
             DoctorAsync));
 
         Registry.Register(new DelegateCommand<ImageInspectRequest, ImageInspectResponse>(
+            authPolicy,
             new("image.inspect", "image", "Parse and validate a bitstream/container offline without opening hardware.", AuthorizationTier.ReadOnly, "Offline read-only.", ["FPL-004"]),
-            (req, _) => Task.FromResult(InspectImage(req))));
+            InspectImageAsync));
 
         Registry.Register(new DelegateCommand<PlanCompileRequest, ProgrammingPlan>(
+            authPolicy,
             new("plan.compile", "plan", "Compile and validate an immutable programming plan without hardware access.", AuthorizationTier.ReadOnly, "Offline dry-run.", ["FPL-002", "FPL-010"]),
-            (req, _) => Task.FromResult(CompilePlan(req))));
+            CompilePlanAsync));
 
         Registry.Register(new DelegateCommand<DetectRequest, DetectResponse>(
+            authPolicy,
             new("chain.detect", "chain", "Detect JTAG TAP IDCODEs and optionally probe attached SPI flash.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-005", "FPL-007"]),
             DetectAsync));
 
         Registry.Register(new DelegateCommand<SramLoadRequest, SramLoadReceipt>(
+            authPolicy,
             new("sram.load", "sram", "Validate image, load volatile FPGA SRAM, and verify completion.", AuthorizationTier.VolatileWrite, "Volatile SRAM; reload original image or reset to recover.", ["FPL-001", "FPL-002", "FPL-005"]),
             LoadSramAsync));
 
         Registry.Register(new DelegateCommand<FlashWriteRequest, FlashWriteReceipt>(
+            authPolicy,
             new("flash.write", "flash", "Erase, program, and optionally verify persistent SPI flash memory.", AuthorizationTier.PersistentWrite, "Do not auto-replay on OutcomeUnknown; inspect range before retry.", ["FPL-002", "FPL-007"]),
             WriteFlashAsync));
 
         Registry.Register(new DelegateCommand<FlashDumpRequest, FlashDumpReceipt>(
+            authPolicy,
             new("flash.dump", "flash", "Read back persistent flash contents to a local file.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-007"]),
             DumpFlashAsync));
 
         Registry.Register(new DelegateCommand<FlashEraseRequest, Unit>(
+            authPolicy,
             new("flash.erase", "flash", "Erase specified flash sectors or bulk chip.", AuthorizationTier.PersistentWrite, "Inspect flash contents if interrupted.", ["FPL-002", "FPL-007"]),
             EraseFlashAsync));
 
         Registry.Register(new DelegateCommand<FlashProtectRequest, Unit>(
+            authPolicy,
             new("flash.protect", "flash", "Set or clear SPI flash block protection bits.", AuthorizationTier.PersistentWrite, "Re-read status register to confirm protection state.", ["FPL-007"]),
             ProtectFlashAsync));
 
         Registry.Register(new DelegateCommand<AdapterConnectionOptions, Unit>(
+            authPolicy,
             new("device.reset", "device", "Pulse configuration reload or TAP reset.", AuthorizationTier.VolatileWrite, "Restores non-volatile boot configuration.", ["FPL-001"]),
             ResetDeviceAsync));
 
         Registry.Register(new DelegateCommand<DeviceInspectRequest, DeviceInspectResponse>(
+            authPolicy,
             new("device.inspect", "device", "Read device DNA, status, or vendor configuration registers.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-005"]),
             InspectDeviceAsync));
 
         Registry.Register(new DelegateCommand<SvfRunRequest, SvfRunReceipt>(
+            authPolicy,
             new("svf.run", "svf", "Validate and play back an SVF JTAG sequence.", AuthorizationTier.RawJtag, "Stops at exact failing line on TDO mismatch.", ["FPL-006"]),
             RunSvfAsync));
 
         Registry.Register(new DelegateCommand<BsdlInspectRequest, BsdlDeviceModel>(
+            authPolicy,
             new("bsdl.inspect", "bsdl", "Inspect an IEEE 1149.1 BSDL file offline.", AuthorizationTier.ReadOnly, "Offline read-only.", ["FPL-005"]),
-            (req, _) => Task.FromResult(BsdlParser.ParseFile(req.BsdlPath))));
+            (req, ct) => ResolveSafeLocalPath(req.BsdlPath, "bsdl").BindAsync(p => BsdlParser.ParseFileAsync(p, ct))));
 
         Registry.Register(new DelegateCommand<OtpWriteRequest, Unit>(
+            authPolicy,
             new("otp.write", "otp", "Program irreversible OTP/NVCM/eFuse memory.", AuthorizationTier.IrreversibleFuse, "Irreversible; disabled unless explicitly unlocked with token.", ["FPL-002"]),
-            ProgramOtpAsync));
+            ProgramOtpAsync,
+            static req => req.ConfirmationToken));
     }
 
-    private CommandResult<HardwareCatalog> LoadCatalog(string? overlayPath)
+    private CommandResult<string> ResolveSafeLocalPath(string rawPath, string domain, bool allowGitRef = false)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath))
+            return CommandResult<string>.Fail(CommandError.Validation($"missing_{domain}_path", $"A {domain} path must be provided."));
+
+        if (GitBitstreamSource.IsGitRefPath(rawPath))
+        {
+            return allowGitRef
+                ? CommandResult<string>.Ok(rawPath)
+                : CommandResult<string>.Fail(CommandError.Validation($"invalid_{domain}_path", $"Git ref syntax is not allowed for {domain} path '{rawPath}'."));
+        }
+
+        string candidate;
+        try
+        {
+            candidate = workspaceRoot is not null && !Path.IsPathRooted(rawPath)
+                ? Path.GetFullPath(Path.Combine(workspaceRoot, rawPath))
+                : Path.GetFullPath(rawPath);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return CommandResult<string>.Fail(CommandError.Validation($"invalid_{domain}_path", $"Invalid {domain} path '{rawPath}': {ex.Message}"));
+        }
+
+        if (workspaceRoot is not null)
+        {
+            StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            string rootPrefix = Path.TrimEndingDirectorySeparator(workspaceRoot) + Path.DirectorySeparatorChar;
+            string normRoot = Path.TrimEndingDirectorySeparator(workspaceRoot);
+            if (!string.Equals(candidate, normRoot, cmp) && !candidate.StartsWith(rootPrefix, cmp))
+            {
+                return CommandResult<string>.Fail(CommandError.Authorization("path_outside_workspace",
+                    $"Path '{rawPath}' resolves outside permitted workspace root '{workspaceRoot}'."));
+            }
+
+            if (HasReparsePoint(candidate, workspaceRoot))
+            {
+                return CommandResult<string>.Fail(CommandError.Authorization("symlink_not_allowed",
+                    $"Symbolic link or junction detected in path '{rawPath}'."));
+            }
+        }
+
+        return CommandResult<string>.Ok(candidate);
+    }
+
+    private static bool HasReparsePoint(string fullPath, string stopAtRoot)
+    {
+        try
+        {
+            string? current = fullPath;
+            string normStop = Path.TrimEndingDirectorySeparator(stopAtRoot);
+            StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            while (!string.IsNullOrEmpty(current))
+            {
+                if (File.Exists(current) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
+                    return true;
+                if (Directory.Exists(current) && (new DirectoryInfo(current).Attributes & FileAttributes.ReparsePoint) != 0)
+                    return true;
+                if (string.Equals(Path.TrimEndingDirectorySeparator(current), normStop, cmp))
+                    break;
+                current = Path.GetDirectoryName(current);
+            }
+        }
+        catch (IOException)
+        {
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+        return false;
+    }
+
+    private Task<CommandResult<ParsedImage>> ParseImageAsync(string path, string? fileType, CancellationToken ct) =>
+        ResolveSafeLocalPath(path, "image", allowGitRef: true).BindAsync(safePath =>
+            ImageFormatRegistry.ParseFileAsync(
+                safePath,
+                fileType,
+                ImageFormatRegistry.DefaultMaxDecompressedBytes,
+                workspaceRoot,
+                restrictGitRootToWorkingDir: workspaceRoot is not null,
+                cancellationToken: ct));
+
+    private static CommandResult<Unit> VerifyExpectedSha256(string actualLowerHex, string? expectedSha256)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256))
+            return CommandResult<Unit>.Ok(Unit.Value);
+
+        string trimmed = expectedSha256.Trim();
+        byte[] expectedBytes;
+        byte[] actualBytes;
+        try
+        {
+            expectedBytes = Convert.FromHexString(trimmed);
+            actualBytes = Convert.FromHexString(actualLowerHex);
+        }
+        catch (FormatException)
+        {
+            return CommandResult<Unit>.Fail(CommandError.Validation("invalid_expected_sha256",
+                "Expected SHA-256 must be a valid 64-character hexadecimal string."));
+        }
+
+        if (expectedBytes.Length != 32)
+        {
+            return CommandResult<Unit>.Fail(CommandError.Validation("invalid_expected_sha256",
+                $"Expected SHA-256 must be 64 hex characters (got {trimmed.Length})."));
+        }
+
+        if (!CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes))
+        {
+            return CommandResult<Unit>.Fail(CommandError.Validation("sha256_mismatch",
+                $"Image SHA-256 {actualLowerHex} did not match expected {trimmed.ToLowerInvariant()}."));
+        }
+
+        return CommandResult<Unit>.Ok(Unit.Value);
+    }
+
+    private async Task<CommandResult<HardwareCatalog>> LoadCatalogAsync(string? overlayPath, CancellationToken ct)
     {
         var cat = HardwareCatalog.Default;
         if (string.IsNullOrWhiteSpace(overlayPath))
             return CommandResult<HardwareCatalog>.Ok(cat);
-        if (!File.Exists(overlayPath))
-            return CommandResult<HardwareCatalog>.Fail(CommandError.Validation("overlay_not_found", $"Catalog overlay '{overlayPath}' not found."));
-        return cat.WithOverlayJson(File.ReadAllText(overlayPath));
+
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string? candidate = null;
+        try { candidate = Path.GetFullPath(overlayPath); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { }
+
+        string safeOverlay;
+        if (trustedCatalogOverlayPath is not null && candidate is not null && string.Equals(candidate, trustedCatalogOverlayPath, cmp))
+        {
+            safeOverlay = trustedCatalogOverlayPath;
+        }
+        else
+        {
+            var safePath = ResolveSafeLocalPath(overlayPath, "overlay");
+            if (safePath.IsFailure)
+                return CommandResult<HardwareCatalog>.Fail(safePath.Error!);
+            safeOverlay = safePath.Value!;
+        }
+
+        var raw = await ImageFormatRegistry.ReadBoundedFileAsync(
+                safeOverlay, MaxCatalogOverlayBytes, "overlay_not_found", "overlay_not_found", "overlay_too_large", "overlay_read_failed", ct)
+            .ConfigureAwait(false);
+        if (raw.IsFailure)
+            return CommandResult<HardwareCatalog>.Fail(raw.Error!);
+
+        string json = System.Text.Encoding.UTF8.GetString(raw.Value!);
+        return cat.WithOverlayJson(json);
     }
 
-    private CommandResult<CatalogListResponse> ListCatalog(CatalogListRequest req) =>
-        LoadCatalog(req.CatalogOverlayPath).Map(cat =>
+    private Task<CommandResult<CatalogListResponse>> ListCatalogAsync(CatalogListRequest req, CancellationToken ct) =>
+        LoadCatalogAsync(req.CatalogOverlayPath, ct).MapAsync(cat =>
         {
-            string k = req.Kind.Trim().ToLowerInvariant();
+            string k = (req.Kind ?? "all").Trim().ToLowerInvariant();
             return new CatalogListResponse(
                 k is "all" or "boards" ? cat.ListBoards() : [],
                 k is "all" or "cables" ? cat.ListCables() : [],
                 k is "all" or "fpgas" or "parts" ? cat.ListParts() : []);
         });
 
-    private CommandResult<UsbDeviceInfo[]> ScanUsb(UsbScanRequest req)
-    {
-        return LoadCatalog(req.CatalogOverlayPath).Bind(cat =>
+    private Task<CommandResult<UsbDeviceInfo[]>> ScanUsbAsync(UsbScanRequest req, CancellationToken ct) =>
+        LoadCatalogAsync(req.CatalogOverlayPath, ct).BindAsync(cat =>
         {
             if (req.Simulate)
             {
@@ -148,13 +317,11 @@ public sealed class ProgrammerService
                     new UsbDeviceInfo(0x0403, 0x6010, 1, 2, "FTDI", "Simulated Dual RS232-HS", "SIM0001", "ft2232")
                 ]);
             }
-            var scan = UsbDeviceEnumerator.ScanUsb(cat);
-            return scan.Map(list => list.ToArray());
+            return UsbDeviceEnumerator.ScanUsb(cat).Map(list => list.ToArray());
         });
-    }
 
-    private static CommandResult<ImageInspectResponse> InspectImage(ImageInspectRequest req) =>
-        ImageFormatRegistry.ParseFile(req.ImagePath, req.FileType).Map(img =>
+    private Task<CommandResult<ImageInspectResponse>> InspectImageAsync(ImageInspectRequest req, CancellationToken ct) =>
+        ParseImageAsync(req.ImagePath, req.FileType, ct).MapAsync(img =>
             new ImageInspectResponse(img.Format, img.TargetPartHint, img.ExpectedIdCode, img.TotalBytes,
                 img.Segments.Count, img.PayloadSha256, img.Checksum16, img.Metadata));
 
@@ -166,9 +333,10 @@ public sealed class ProgrammerService
         uint ClockHz,
         string AdapterKey);
 
-    private CommandResult<ResolvedEndpoint> ResolveEndpoint(AdapterConnectionOptions conn)
+    private async Task<CommandResult<ResolvedEndpoint>> ResolveEndpointAsync(AdapterConnectionOptions conn, CancellationToken ct)
     {
-        Result<ResolvedEndpoint, CommandError> res = LoadCatalog(conn.CatalogOverlayPath)
+        var catRes = await LoadCatalogAsync(conn.CatalogOverlayPath, ct).ConfigureAwait(false);
+        Result<ResolvedEndpoint, CommandError> res = catRes
             .ToRailwayResult()
             .Bind(cat =>
             {
@@ -225,10 +393,16 @@ public sealed class ProgrammerService
                     $"Clock {ctx.ClockHz} Hz exceeds cable '{ctx.Cable.Id}' max {ctx.Cable.MaxClockHz} Hz."))
             .Map(ctx =>
             {
-                string endpointId = conn.Simulate ? $"sim:{ctx.Board?.Id ?? ctx.Part?.Id ?? "dock"}"
-                    : conn.UseXvc ? $"xvc:{conn.RemoteIp ?? "127.0.0.1"}:{conn.RemotePort ?? 2542}"
-                    : !string.IsNullOrWhiteSpace(conn.LegacyLibFtdiPath) ? $"libftdi:{conn.LegacyLibFtdiPath}:{conn.Serial ?? "default"}"
-                    : $"usb:{ctx.Cable.Id}:{conn.VendorId ?? ctx.Cable.VendorId ?? 0:X4}:{conn.ProductId ?? ctx.Cable.ProductId ?? 0:X4}:{conn.Serial ?? "any"}:{conn.InterfaceChannel ?? ctx.Cable.DefaultInterface ?? "A"}";
+                string? rawCh = conn.InterfaceChannel ?? ctx.Cable.DefaultInterface;
+                int ifaceCanon = ctx.Cable.DriverKind == "ch347"
+                    ? ParseCh347Interface(rawCh, ctx.Cable.Id)
+                    : ParseFtdiInterface(rawCh);
+                string serialNorm = (conn.Serial ?? "any").Trim().ToLowerInvariant();
+                string remoteNorm = (conn.RemoteIp ?? "127.0.0.1").Trim().ToLowerInvariant();
+                string endpointId = conn.Simulate ? $"sim:{(ctx.Board?.Id ?? ctx.Part?.Id ?? "dock").ToLowerInvariant()}"
+                    : conn.UseXvc ? $"xvc:{remoteNorm}:{conn.RemotePort ?? 2542}"
+                    : !string.IsNullOrWhiteSpace(conn.LegacyLibFtdiPath) ? $"libftdi:{conn.LegacyLibFtdiPath.Trim()}:{serialNorm}:{ifaceCanon}"
+                    : $"usb:{ctx.Cable.DriverKind.ToLowerInvariant()}:{conn.VendorId ?? ctx.Cable.VendorId ?? 0:x4}:{conn.ProductId ?? ctx.Cable.ProductId ?? 0:x4}:{serialNorm}:{ifaceCanon}";
 
                 string key = AdapterSessionPool.KeyFor(ctx.Cable.DriverKind, endpointId);
                 return new ResolvedEndpoint(ctx.Cat, ctx.Cable, ctx.Part, ctx.Board, ctx.ClockHz, key);
@@ -242,15 +416,21 @@ public sealed class ProgrammerService
         return CommandResult<ResolvedEndpoint>.FromRailwayResult(res);
     }
 
-    private CommandResult<ProgrammingPlan> CompilePlan(PlanCompileRequest req)
+    private Task<CommandResult<ProgrammingPlan>> CompilePlanAsync(PlanCompileRequest req, CancellationToken ct) =>
+        CompilePlanCoreAsync(req, ct).MapAsync(x => x.Plan);
+
+    private async Task<CommandResult<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage? Image)>> CompilePlanCoreAsync(
+        PlanCompileRequest req,
+        CancellationToken ct)
     {
-        Result<ProgrammingPlan, CommandError> compiled = ResolveEndpoint(req.Connection)
+        var epRes = await ResolveEndpointAsync(req.Connection, ct).ConfigureAwait(false);
+        Result<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage? Image), CommandError> compiled = await epRes
             .ToRailwayResult()
             .Ensure(ep => !(req.Operation == "flash.write" && ep.Board is { HasExternalFlash: false } && !req.ExternalFlash),
                 ep => CommandError.Validation("no_external_flash", $"Board '{ep.Board!.Id}' declares no external flash."))
             .Ensure(ep => !(req.Operation == "sram.load" && ep.Part is not null && !ep.Part.Capabilities.HasFlag(DeviceCapabilities.SramLoad)),
                 ep => CommandError.Validation("sram_unsupported", $"Part '{ep.Part!.Id}' does not support volatile SRAM loading."))
-            .Bind(ep =>
+            .BindAsync(async ep =>
             {
                 AuthorizationTier tier = req.Operation switch
                 {
@@ -263,21 +443,25 @@ public sealed class ProgrammerService
 
                 Result<ParsedImage?, CommandError> imgRes = string.IsNullOrWhiteSpace(req.ImagePath)
                     ? new Result<ParsedImage?, CommandError>((ParsedImage?)null)
-                    : ImageFormatRegistry.ParseFile(req.ImagePath, req.FileType).ToRailwayResult().Map(img => (ParsedImage?)img);
+                    : (await ParseImageAsync(req.ImagePath, req.FileType, ct).ConfigureAwait(false))
+                        .ToRailwayResult()
+                        .Map(img => (ParsedImage?)img);
 
                 return imgRes.Map(image =>
                 {
                     var qual = ep.Board?.Qualification ?? ep.Part?.Qualification ?? ep.Cable.Qualification;
-                    return new ProgrammingPlan(
+                    var plan = new ProgrammingPlan(
                         req.Operation, tier, ep.AdapterKey, ep.Cable, ep.Part, ep.Board, ep.ClockHz,
                         image?.Format.ToString(), image?.TotalBytes, image?.PayloadSha256,
                         req.Operation.StartsWith("flash.", StringComparison.Ordinal) ? req.FlashOffset : null,
                         req.Verify, req.BulkErase, qual,
                         $"Plan [{req.Operation}] via {ep.Cable.Id} @ {ep.ClockHz} Hz ({qual})");
+                    return (plan, ep, image);
                 });
-            });
+            })
+            .ConfigureAwait(false);
 
-        return CommandResult<ProgrammingPlan>.FromRailwayResult(compiled);
+        return CommandResult<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage? Image)>.FromRailwayResult(compiled);
     }
 
     private Task<CommandResult<T>> ExecuteWithJtagAsync<T>(
@@ -289,7 +473,7 @@ public sealed class ProgrammerService
             OpenJtagSessionAsync(conn, ep.Cable, ep.ClockHz, token)
                 .BindTaskAsync(async session =>
                 {
-                    await using (session)
+                    await using (session.ConfigureAwait(false))
                         return await action(session, token).ConfigureAwait(false);
                 }), ct);
 
@@ -301,10 +485,10 @@ public sealed class ProgrammerService
         Func<SpiFlashEngine, SpiFlashGeometry, CancellationToken, ValueTask<CommandResult<T>>> action,
         CancellationToken ct) =>
         ExecuteWithJtagAsync(ep, conn, (session, token) =>
-            OpenSpiFromSessionAsync(ep.Catalog, ep.Part, conn, bridgePath, skipLoadBridge, session, token)
+            OpenSpiFromSessionAsync(authPolicy, workspaceRoot, ep.Catalog, ep.Part, conn, bridgePath, skipLoadBridge, session, token)
                 .BindAsync(async spi =>
                 {
-                    await using (spi)
+                    await using (spi.ConfigureAwait(false))
                     {
                         var engine = new SpiFlashEngine(spi, ep.Catalog);
                         return await engine.DetectAsync(token)
@@ -314,7 +498,7 @@ public sealed class ProgrammerService
                 }).AsTask(), ct);
 
     private Task<CommandResult<DoctorReport>> DoctorAsync(AdapterConnectionOptions conn, CancellationToken ct) =>
-        ResolveEndpoint(conn).BindAsync(ep =>
+        ResolveEndpointAsync(conn, ct).BindAsync(ep =>
             ExecuteWithJtagAsync(ep, conn, (session, token) =>
                 JtagChainController.DiscoverChainAsync(session.Transport, token)
                     .MapAsync(taps => new DoctorReport(
@@ -325,7 +509,7 @@ public sealed class ProgrammerService
                     .AsTask(), ct));
 
     private Task<CommandResult<DetectResponse>> DetectAsync(DetectRequest req, CancellationToken ct) =>
-        ResolveEndpoint(req.Connection).BindAsync(ep =>
+        ResolveEndpointAsync(req.Connection, ct).BindAsync(ep =>
             ExecuteWithJtagAsync(ep, req.Connection, (session, token) =>
                 JtagChainController.DiscoverChainAsync(session.Transport, token)
                     .BindAsync(async taps =>
@@ -351,10 +535,13 @@ public sealed class ProgrammerService
                     }).AsTask(), ct));
 
     private Task<CommandResult<SramLoadReceipt>> LoadSramAsync(SramLoadRequest req, CancellationToken ct) =>
-        CompilePlan(new PlanCompileRequest("sram.load", req.Connection, req.ImagePath, req.FileType))
-            .Bind(_ => authPolicy.Authorize(AuthorizationTier.VolatileWrite, "sram.load"))
-            .Bind(_ => ImageFormatRegistry.ParseFile(req.ImagePath, req.FileType))
-            .Bind(image => ResolveEndpoint(req.Connection).Map(ep => (Image: image, Endpoint: ep)))
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.VolatileWrite, "sram.load"))
+            .BindAsync(_ => CompilePlanCoreAsync(new PlanCompileRequest("sram.load", req.Connection, req.ImagePath, req.FileType), ct))
+            .BindAsync(ctx => ctx.Image is null
+                ? CommandResult<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage Image)>.Fail(
+                    CommandError.Validation("missing_image_path", "SRAM bitstream path must not be empty."))
+                : VerifyExpectedSha256(ctx.Image.PayloadSha256, req.ExpectedSha256)
+                    .Map(_ => (ctx.Plan, ctx.Endpoint, Image: ctx.Image)))
             .BindAsync(ctx => req.DryRun
                 ? Task.FromResult(CommandResult<SramLoadReceipt>.Ok(new SramLoadReceipt(
                     ctx.Endpoint.Part?.Id ?? "auto",
@@ -369,54 +556,257 @@ public sealed class ProgrammerService
                             target => target.Device is ISramProgrammable,
                             target => CommandError.Validation("sram_not_supported_by_driver",
                                 $"Driver for '{target.Device.Part.Id}' ({target.Device.Qualification}) does not implement SRAM loading yet."))
-                        .BindAsync(target => ((ISramProgrammable)target.Device).LoadSramAsync(ctx.Image.ToContiguousBytes(), null, token))
+                        .BindAsync(target => ((ISramProgrammable)target.Device).LoadSramAsync(
+                            ctx.Image.ToContiguousBytes(),
+                            ctx.Image.BitOrder != ImageBitOrder.LsbFirst,
+                            null,
+                            token))
                         .AsTask(), ct));
 
     private Task<CommandResult<FlashWriteReceipt>> WriteFlashAsync(FlashWriteRequest req, CancellationToken ct) =>
-        CompilePlan(new PlanCompileRequest("flash.write", req.Connection, req.ImagePath, req.FileType,
-                req.Offset, req.BulkErase, req.Verify, req.ExternalFlash))
-            .Bind(_ => authPolicy.Authorize(AuthorizationTier.PersistentWrite, "flash.write"))
-            .Bind(_ => ImageFormatRegistry.ParseFile(req.ImagePath, req.FileType))
-            .Bind(image => ResolveEndpoint(req.Connection).Map(ep => (Image: image, Payload: image.ToContiguousBytes(), Endpoint: ep)))
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.PersistentWrite, "flash.write"))
+            .BindAsync(_ => req.SkipLoadBridge
+                ? CommandResult<Unit>.Ok(Unit.Value)
+                : authPolicy.Authorize(AuthorizationTier.VolatileWrite, "spi.bridge.load"))
+            .EnsureAsync(_ => req.Offset >= 0, CommandError.Validation("invalid_offset", "Flash offset must be non-negative."))
+            .BindAsync(_ => string.IsNullOrWhiteSpace(req.BridgePath)
+                ? Task.FromResult(CommandResult<string>.Ok(string.Empty))
+                : Task.FromResult(ResolveSafeLocalPath(req.BridgePath!, "bridge", allowGitRef: true)))
+            .BindAsync(_ => CompilePlanCoreAsync(new PlanCompileRequest("flash.write", req.Connection, req.ImagePath, req.FileType,
+                req.Offset, req.BulkErase, req.Verify, req.ExternalFlash), ct))
+            .BindAsync(ctx => ctx.Image is null
+                ? CommandResult<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage Image)>.Fail(
+                    CommandError.Validation("missing_image_path", "Flash image path must not be empty."))
+                : VerifyExpectedSha256(ctx.Image.PayloadSha256, req.ExpectedSha256)
+                    .Map(_ => (ctx.Plan, ctx.Endpoint, Image: ctx.Image)))
             .BindAsync(ctx =>
             {
+                var segments = ctx.Image.Segments;
+                if (segments.Count == 0)
+                    return Task.FromResult(CommandResult<FlashWriteReceipt>.Fail(CommandError.Validation("empty_image", "Flash image has no payload segments.")));
+
+                var segOffsets = new long[segments.Count];
+                for (int i = 0; i < segments.Count; i++)
+                {
+                    try
+                    {
+                        segOffsets[i] = checked(req.Offset + segments[i].BaseAddress);
+                    }
+                    catch (OverflowException)
+                    {
+                        return Task.FromResult(CommandResult<FlashWriteReceipt>.Fail(CommandError.Validation("offset_overflow",
+                            $"Segment {i} base offset 0x{segments[i].BaseAddress:X} overflows with base offset 0x{req.Offset:X}.")));
+                    }
+                }
+
                 if (req.DryRun)
                 {
-                    var dummyGeom = new SpiFlashGeometry(0, 0, 0, "dry-run", "dry-run", Math.Max(ctx.Payload.Length + req.Offset, 1), 256, 4096, 0x20, false, false, false, 0);
+                    var dummyGeom = new SpiFlashGeometry(0, 0, 0, "dry-run", "dry-run",
+                        Math.Max(ctx.Image.TotalBytes + req.Offset, 1), 256, 4096, 0x20, false, false, false, 0);
                     return Task.FromResult(CommandResult<FlashWriteReceipt>.Ok(
-                        new FlashWriteReceipt(dummyGeom, req.Offset, ctx.Payload.Length, req.Verify, ctx.Image.PayloadSha256)));
+                        new FlashWriteReceipt(dummyGeom, req.Offset, ctx.Image.TotalBytes, req.Verify, ctx.Image.PayloadSha256)));
                 }
 
                 return ExecuteWithSpiAsync(ctx.Endpoint, req.Connection, req.BridgePath, req.SkipLoadBridge,
-                    (engine, geom, token) =>
-                        engine.WriteAndVerifyAsync(geom, req.Offset, ctx.Payload, req.BulkErase, req.UnprotectFirst, req.Verify, null, token)
-                            .MapAsync(_ => new FlashWriteReceipt(geom, req.Offset, ctx.Payload.Length, req.Verify, ctx.Image.PayloadSha256)),
+                    async (engine, geom, token) =>
+                    {
+                        // Pre-validate every segment before erasing or writing segment 0.
+                        for (int i = 0; i < segments.Count; i++)
+                        {
+                            var planCheck = SpiFlashEngine.PlanWrite(geom, segOffsets[i], segments[i].Data.Length, bulkErase: i == 0 && req.BulkErase);
+                            if (planCheck.IsFailure)
+                                return CommandResult<FlashWriteReceipt>.Fail(planCheck.Error!);
+                        }
+
+                        for (int i = 0; i < segments.Count; i++)
+                        {
+                            var res = await engine.WriteAndVerifyAsync(
+                                    geom,
+                                    segOffsets[i],
+                                    segments[i].Data,
+                                    bulkErase: i == 0 && req.BulkErase,
+                                    unprotectFirst: i == 0 && req.UnprotectFirst,
+                                    verify: req.Verify,
+                                    progress: null,
+                                    cancellationToken: token)
+                                .ConfigureAwait(false);
+                            if (res.IsFailure)
+                            {
+                                var err = res.Error!;
+                                if (i > 0 && !err.OutcomeUnknown)
+                                {
+                                    err = CommandError.UnknownOutcome("flash_multisegment_partial_write",
+                                        $"Segment {i} failed after earlier flash segments were written: {err.Message}",
+                                        new RecoveryReport("flash.write", req.Offset, ctx.Image.TotalBytes, segOffsets[i],
+                                            "Earlier segments were erased/written; verify flash contents and re-program cleanly."));
+                                }
+                                return CommandResult<FlashWriteReceipt>.Fail(err);
+                            }
+                        }
+
+                        long reportedOffset = segments.Count == 1 ? segOffsets[0] : req.Offset;
+                        return CommandResult<FlashWriteReceipt>.Ok(
+                            new FlashWriteReceipt(geom, reportedOffset, ctx.Image.TotalBytes, req.Verify, ctx.Image.PayloadSha256));
+                    },
                     ct);
             });
 
-    private Task<CommandResult<FlashDumpReceipt>> DumpFlashAsync(FlashDumpRequest req, CancellationToken ct) =>
-        CommandResult<FlashDumpRequest>.Ok(req)
-            .Ensure(r => !string.IsNullOrWhiteSpace(r.OutputPath),
-                CommandError.Validation("missing_output_path", "Output path is required for flash.dump."))
-            .Ensure(r => r.Length > 0,
-                CommandError.Validation("invalid_dump_length", "Dump length must be positive."))
-            .Bind(r => ResolveEndpoint(r.Connection))
-            .BindAsync(ep => ExecuteWithSpiAsync(ep, req.Connection, req.BridgePath, req.SkipLoadBridge,
-                async (engine, geom, token) =>
+    private async Task<CommandResult<FlashDumpReceipt>> DumpFlashAsync(FlashDumpRequest req, CancellationToken ct)
+    {
+        if (req.Length <= 0)
+            return CommandResult<FlashDumpReceipt>.Fail(CommandError.Validation("invalid_dump_length", "Dump length must be positive."));
+        if (req.Offset < 0)
+            return CommandResult<FlashDumpReceipt>.Fail(CommandError.Validation("invalid_offset", "Dump offset must be non-negative."));
+
+        var safeOut = ResolveSafeLocalPath(req.OutputPath, "dump_output");
+        if (safeOut.IsFailure)
+            return CommandResult<FlashDumpReceipt>.Fail(safeOut.Error!);
+
+        string resolvedOutputPath = safeOut.Value!;
+        if (!allowDumpOverwrite && File.Exists(resolvedOutputPath))
+        {
+            return CommandResult<FlashDumpReceipt>.Fail(CommandError.Validation("dump_target_exists",
+                $"Refusing to overwrite existing dump target '{req.OutputPath}'."));
+        }
+
+        if (!req.SkipLoadBridge)
+        {
+            var bridgeAuth = authPolicy.Authorize(AuthorizationTier.VolatileWrite, "spi.bridge.load");
+            if (bridgeAuth.IsFailure)
+                return CommandResult<FlashDumpReceipt>.Fail(bridgeAuth.Error!);
+
+            if (!string.IsNullOrWhiteSpace(req.BridgePath))
+            {
+                var safeBridge = ResolveSafeLocalPath(req.BridgePath, "bridge", allowGitRef: true);
+                if (safeBridge.IsFailure)
+                    return CommandResult<FlashDumpReceipt>.Fail(safeBridge.Error!);
+            }
+        }
+
+        var epRes = await ResolveEndpointAsync(req.Connection, ct).ConfigureAwait(false);
+        if (epRes.IsFailure)
+            return CommandResult<FlashDumpReceipt>.Fail(epRes.Error!);
+
+        return await ExecuteWithSpiAsync(epRes.Value!, req.Connection, req.BridgePath, req.SkipLoadBridge,
+            async (engine, geom, token) =>
+            {
+                if (req.Offset > geom.SizeBytes || req.Length > geom.SizeBytes - req.Offset)
                 {
-                    var readRes = await engine.ReadAsync(geom, req.Offset, req.Length, null, token).ConfigureAwait(false);
+                    return CommandResult<FlashDumpReceipt>.Fail(CommandError.Validation("flash_range_out_of_bounds",
+                        $"Dump range [{req.Offset}..{req.Offset + (long)req.Length}) exceeds flash size {geom.SizeBytes}."));
+                }
+
+                string tempPath = $"{resolvedOutputPath}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    string? parentDir = Path.GetDirectoryName(resolvedOutputPath);
+                    if (!string.IsNullOrEmpty(parentDir))
+                        Directory.CreateDirectory(parentDir);
+
+                    var channel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(4)
+                    {
+                        SingleWriter = true,
+                        SingleReader = true,
+                        FullMode = BoundedChannelFullMode.Wait,
+                    });
+
+                    using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    Task<CommandResult<Unit>> producer = Task.Run(async () =>
+                    {
+                        var res = await engine.StreamReadToChannelAsync(
+                            geom, req.Offset, req.Length, channel.Writer, null, linkedCts.Token).ConfigureAwait(false);
+                        if (res.IsFailure)
+                            await linkedCts.CancelAsync().ConfigureAwait(false);
+                        return res;
+                    }, CancellationToken.None);
+
+                    long bytesWritten = 0;
+                    using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    Exception? consumerException = null;
+                    Task consumer = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await using var fs = new FileStream(
+                                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                                bufferSize: 16384, useAsync: true);
+                            await foreach (byte[] chunk in channel.Reader.ReadAllAsync(linkedCts.Token).ConfigureAwait(false))
+                            {
+                                await fs.WriteAsync(chunk, linkedCts.Token).ConfigureAwait(false);
+                                hasher.AppendData(chunk);
+                                bytesWritten += chunk.Length;
+                            }
+                            await fs.FlushAsync(linkedCts.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            consumerException = ex;
+                            await linkedCts.CancelAsync().ConfigureAwait(false);
+                            throw;
+                        }
+                    }, CancellationToken.None);
+
+                    try
+                    {
+                        await Task.WhenAll(producer, consumer).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        if (consumerException is not null)
+                        {
+                            return CommandResult<FlashDumpReceipt>.Fail(CommandError.Execution("flash_dump_io_failed",
+                                $"Failed writing flash dump to '{req.OutputPath}': {consumerException.Message}"));
+                        }
+
+                        var prodRes = producer.IsCompletedSuccessfully ? producer.Result : null;
+                        if (prodRes is { IsFailure: true })
+                            return CommandResult<FlashDumpReceipt>.Fail(prodRes.Error!);
+
+                        return CommandResult<FlashDumpReceipt>.Fail(CommandError.Execution("flash_dump_failed",
+                            $"Flash dump failed: {ex.Message}"));
+                    }
+
+                    var readRes = await producer.ConfigureAwait(false);
                     if (readRes.IsFailure)
                         return CommandResult<FlashDumpReceipt>.Fail(readRes.Error!);
 
-                    byte[] bytes = readRes.Value!;
-                    await File.WriteAllBytesAsync(req.OutputPath, bytes, token).ConfigureAwait(false);
-                    string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-                    return CommandResult<FlashDumpReceipt>.Ok(new FlashDumpReceipt(geom, req.Offset, bytes.Length, req.OutputPath, hash));
-                }, ct));
+                    File.Move(tempPath, resolvedOutputPath, overwrite: allowDumpOverwrite);
+                    string hash = Convert.ToHexStringLower(hasher.GetHashAndReset());
+                    return CommandResult<FlashDumpReceipt>.Ok(new FlashDumpReceipt(geom, req.Offset, (int)bytesWritten, resolvedOutputPath, hash));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    return CommandResult<FlashDumpReceipt>.Fail(CommandError.Execution("flash_dump_io_failed",
+                        $"Failed writing flash dump target '{req.OutputPath}': {ex.Message}"));
+                }
+                finally
+                {
+                    try
+                    {
+                        if (File.Exists(tempPath))
+                            File.Delete(tempPath);
+                    }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }, ct).ConfigureAwait(false);
+    }
 
     private Task<CommandResult<Unit>> EraseFlashAsync(FlashEraseRequest req, CancellationToken ct) =>
-        authPolicy.Authorize(AuthorizationTier.PersistentWrite, "flash.erase")
-            .Bind(_ => ResolveEndpoint(req.Connection))
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.PersistentWrite, "flash.erase"))
+            .BindAsync(_ => req.SkipLoadBridge
+                ? CommandResult<Unit>.Ok(Unit.Value)
+                : authPolicy.Authorize(AuthorizationTier.VolatileWrite, "spi.bridge.load"))
+            .EnsureAsync(_ => req.Offset >= 0 && (req.BulkErase || req.Length > 0),
+                CommandError.Validation("invalid_erase_range", "Erase offset must be non-negative and length must be positive unless bulk erase is selected."))
+            .BindAsync(_ => !req.SkipLoadBridge && !string.IsNullOrWhiteSpace(req.BridgePath)
+                ? ResolveSafeLocalPath(req.BridgePath!, "bridge", allowGitRef: true).Map(_ => Unit.Value)
+                : CommandResult<Unit>.Ok(Unit.Value))
+            .BindAsync(_ => ResolveEndpointAsync(req.Connection, ct))
             .BindAsync(ep => ExecuteWithSpiAsync(ep, req.Connection, req.BridgePath, req.SkipLoadBridge,
                 (engine, geom, token) =>
                     SpiFlashEngine.PlanWrite(geom, req.Offset, req.BulkErase ? geom.SizeBytes : req.Length, req.BulkErase)
@@ -424,15 +814,21 @@ public sealed class ProgrammerService
                 ct));
 
     private Task<CommandResult<Unit>> ProtectFlashAsync(FlashProtectRequest req, CancellationToken ct) =>
-        authPolicy.Authorize(AuthorizationTier.PersistentWrite, "flash.protect")
-            .Bind(_ => ResolveEndpoint(req.Connection))
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.PersistentWrite, "flash.protect"))
+            .BindAsync(_ => req.SkipLoadBridge
+                ? CommandResult<Unit>.Ok(Unit.Value)
+                : authPolicy.Authorize(AuthorizationTier.VolatileWrite, "spi.bridge.load"))
+            .BindAsync(_ => !req.SkipLoadBridge && !string.IsNullOrWhiteSpace(req.BridgePath)
+                ? ResolveSafeLocalPath(req.BridgePath!, "bridge", allowGitRef: true).Map(_ => Unit.Value)
+                : CommandResult<Unit>.Ok(Unit.Value))
+            .BindAsync(_ => ResolveEndpointAsync(req.Connection, ct))
             .BindAsync(ep => ExecuteWithSpiAsync(ep, req.Connection, req.BridgePath, req.SkipLoadBridge,
                 (engine, geom, token) => engine.SetProtectionAsync(geom, req.Protect, token),
                 ct));
 
     private Task<CommandResult<Unit>> ResetDeviceAsync(AdapterConnectionOptions conn, CancellationToken ct) =>
-        authPolicy.Authorize(AuthorizationTier.VolatileWrite, "device.reset")
-            .Bind(_ => ResolveEndpoint(conn))
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.VolatileWrite, "device.reset"))
+            .BindAsync(_ => ResolveEndpointAsync(conn, ct))
             .BindAsync(ep => ExecuteWithJtagAsync(ep, conn, (session, token) =>
                 ResolveTargetDeviceAsync(ep.Catalog, ep.Part, conn, session, token)
                     .BindAsync(target => target.Device.ResetAsync(token))
@@ -440,11 +836,11 @@ public sealed class ProgrammerService
 
     private Task<CommandResult<DeviceInspectResponse>> InspectDeviceAsync(DeviceInspectRequest req, CancellationToken ct)
     {
-        string aspect = req.Aspect.Trim().ToLowerInvariant();
-        return CommandResult<string>.Ok(aspect)
-            .Ensure(a => a is "dna" or "status" or "register",
+        string aspect = (req.Aspect ?? "status").Trim().ToLowerInvariant();
+        return Task.FromResult(CommandResult<string>.Ok(aspect))
+            .EnsureAsync(a => a is "dna" or "status" or "register",
                 CommandError.Validation("unknown_inspect_aspect", $"Unknown inspect aspect '{req.Aspect}'."))
-            .Bind(a => ResolveEndpoint(req.Connection).Map(ep => (Aspect: a, Endpoint: ep)))
+            .BindAsync(a => ResolveEndpointAsync(req.Connection, ct).MapAsync(ep => (Aspect: a, Endpoint: ep)))
             .BindAsync(ctx => ExecuteWithJtagAsync(ctx.Endpoint, req.Connection, (session, token) =>
                 ResolveTargetDeviceAsync(ctx.Endpoint.Catalog, ctx.Endpoint.Part, req.Connection, session, token)
                     .BindAsync(target => target.Device.ReadStatusAsync(token).MapAsync(status => (target.Device, Status: status)))
@@ -470,28 +866,28 @@ public sealed class ProgrammerService
     }
 
     private Task<CommandResult<SvfRunReceipt>> RunSvfAsync(SvfRunRequest req, CancellationToken ct) =>
-        CommandResult<SvfRunRequest>.Ok(req)
-            .Ensure(r => !string.IsNullOrWhiteSpace(r.SvfPath) && File.Exists(r.SvfPath),
-                r => CommandError.Validation("svf_not_found", $"SVF file '{r.SvfPath}' not found."))
-            .BindAsync(async r =>
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.RawJtag, "svf.run"))
+            .BindAsync(_ => ResolveSafeLocalPath(req.SvfPath, "svf"))
+            .BindAsync(safePath => ImageFormatRegistry.ReadBoundedFileAsync(
+                safePath, ImageFormatRegistry.DefaultMaxDecompressedBytes, "missing_svf_path", "svf_not_found", "svf_too_large", "svf_read_failed", ct))
+            .BindAsync(rawBytes =>
             {
-                string text = await File.ReadAllTextAsync(r.SvfPath, ct).ConfigureAwait(false);
-                string sha = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+                string text = System.Text.Encoding.UTF8.GetString(rawBytes);
+                string sha = Convert.ToHexStringLower(SHA256.HashData(rawBytes));
                 return SvfParser.Parse(text).Map(plan => (Plan: plan, Sha: sha));
             })
-            .BindAsync(parsed => authPolicy.Authorize(AuthorizationTier.RawJtag, "svf.run").Map(_ => parsed))
             .BindAsync(parsed => req.DryRun
                 ? Task.FromResult(CommandResult<SvfRunReceipt>.Ok(new SvfRunReceipt(parsed.Plan.Operations.Count, parsed.Sha)))
-                : ResolveEndpoint(req.Connection).BindAsync(ep =>
+                : ResolveEndpointAsync(req.Connection, ct).BindAsync(ep =>
                     ExecuteWithJtagAsync(ep, req.Connection, (session, token) =>
                         SvfExecutor.ExecuteAsync(parsed.Plan, session.Transport, token)
                             .MapAsync(ops => new SvfRunReceipt(ops, parsed.Sha))
                             .AsTask(), ct)));
 
     private Task<CommandResult<Unit>> ProgramOtpAsync(OtpWriteRequest req, CancellationToken ct) =>
-        authPolicy.Authorize(AuthorizationTier.IrreversibleFuse, "otp.write", req.ConfirmationToken)
-            .Bind(_ => ImageFormatRegistry.ParseFile(req.ImagePath))
-            .Bind(image => ResolveEndpoint(req.Connection).Map(ep => (Image: image, Endpoint: ep)))
+        Task.FromResult(authPolicy.Authorize(AuthorizationTier.IrreversibleFuse, "otp.write", req.ConfirmationToken))
+            .BindAsync(_ => ParseImageAsync(req.ImagePath, null, ct))
+            .BindAsync(image => ResolveEndpointAsync(req.Connection, ct).MapAsync(ep => (Image: image, Endpoint: ep)))
             .BindAsync(ctx => ExecuteWithJtagAsync(ctx.Endpoint, req.Connection, (session, token) =>
                 ResolveTargetDeviceAsync(ctx.Endpoint.Catalog, ctx.Endpoint.Part, req.Connection, session, token)
                     .EnsureAsync(
@@ -506,6 +902,21 @@ public sealed class ProgrammerService
         uint clockHz,
         CancellationToken ct)
     {
+        if (workspaceRoot is not null && !string.IsNullOrWhiteSpace(conn.LegacyLibFtdiPath))
+        {
+            return CommandResult<OpenSession>.Fail(CommandError.Authorization("libftdi_override_disabled",
+                "Specifying an arbitrary native --libftdi path is disallowed in restricted workspace hosts."));
+        }
+
+        string? safeTracePath = null;
+        if (!string.IsNullOrWhiteSpace(conn.TracePath))
+        {
+            var traceRes = ResolveSafeLocalPath(conn.TracePath, "trace");
+            if (traceRes.IsFailure)
+                return CommandResult<OpenSession>.Fail(traceRes.Error!);
+            safeTracePath = traceRes.Value!;
+        }
+
         SimulatedSpiFlash? simFlash = null;
         CommandResult<IBatchedJtagTransport> transportRes;
 
@@ -552,22 +963,36 @@ public sealed class ProgrammerService
         {
             ushort vid = conn.VendorId ?? cable.VendorId ?? 0x0403;
             ushort pid = conn.ProductId ?? cable.ProductId ?? 0x6010;
-            int iface = ParseFtdiInterface(conn.InterfaceChannel ?? cable.DefaultInterface) - 1;
+            int iface = cable.DriverKind == "ch347"
+                ? ParseCh347Interface(conn.InterfaceChannel ?? cable.DefaultInterface, cable.Id)
+                : ParseFtdiInterface(conn.InterfaceChannel ?? cable.DefaultInterface) - 1;
             var usbRes = UsbDeviceEnumerator.OpenUsbDevice(vid, pid, iface, conn.Serial, conn.BusNumber, conn.DeviceAddress);
             transportRes = await usbRes.BindValueTaskAsync<IBatchedJtagTransport>(async usb =>
             {
                 if (cable.DriverKind == "ftdi-mpsse")
                 {
                     var mpsse = new FtdiMpsseUsbTransport(usb, cable.Id, iface + 1);
-                    return await mpsse.InitializeAsync(
-                            clockHz, ct,
-                            cable.MpsseLowVal ?? 0x08,
-                            cable.MpsseLowDir ?? 0x0B,
-                            cable.MpsseHighVal,
-                            cable.MpsseHighDir)
-                        .TapErrorAsync(_ => mpsse.DisposeAsync())
-                        .MapAsync(_ => (IBatchedJtagTransport)mpsse)
-                        .ConfigureAwait(false);
+                    try
+                    {
+                        var initRes = await mpsse.InitializeAsync(
+                                clockHz, ct,
+                                cable.MpsseLowVal ?? 0x08,
+                                cable.MpsseLowDir ?? 0x0B,
+                                cable.MpsseHighVal,
+                                cable.MpsseHighDir)
+                            .ConfigureAwait(false);
+                        if (initRes.IsFailure)
+                        {
+                            await mpsse.DisposeAsync().ConfigureAwait(false);
+                            return CommandResult<IBatchedJtagTransport>.Fail(initRes.Error!);
+                        }
+                        return CommandResult<IBatchedJtagTransport>.Ok(mpsse);
+                    }
+                    catch
+                    {
+                        await mpsse.DisposeAsync().ConfigureAwait(false);
+                        throw;
+                    }
                 }
 
                 return CommandResult<IBatchedJtagTransport>.Ok(
@@ -580,20 +1005,51 @@ public sealed class ProgrammerService
                 $"Cable '{cable.Id}' ({cable.DriverKind}, {cable.Qualification}) requires physical probe driver setup or --simulate."));
         }
 
-        return await transportRes.BindValueTaskAsync(rawTransport =>
-            rawTransport.SetClockHzAsync(clockHz, ct)
-                .TapErrorAsync(_ => rawTransport.DisposeAsync())
-                .MapAsync(_ =>
+        if (transportRes.IsFailure)
+            return CommandResult<OpenSession>.Fail(transportRes.Error!);
+
+        IBatchedJtagTransport rawTransport = transportRes.Value!;
+        FileStream? traceFs = null;
+        StreamWriter? traceWriter = null;
+        try
+        {
+            var clockRes = await rawTransport.SetClockHzAsync(clockHz, ct).ConfigureAwait(false);
+            if (clockRes.IsFailure)
+            {
+                await rawTransport.DisposeAsync().ConfigureAwait(false);
+                return CommandResult<OpenSession>.Fail(clockRes.Error!);
+            }
+
+            IBatchedJtagTransport finalTransport = rawTransport;
+            if (!string.IsNullOrWhiteSpace(safeTracePath))
+            {
+                try
                 {
-                    IBatchedJtagTransport finalTransport = rawTransport;
-                    if (!string.IsNullOrWhiteSpace(conn.TracePath))
-                    {
-                        var fs = new FileStream(conn.TracePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-                        var sw = new StreamWriter(fs) { AutoFlush = true };
-                        finalTransport = new TracingJtagTransport(rawTransport, sw, conn.BoardId ?? conn.PartId ?? "target", ownsWriter: true);
-                    }
-                    return new OpenSession(finalTransport, simFlash);
-                })).ConfigureAwait(false);
+                    string? traceDir = Path.GetDirectoryName(safeTracePath);
+                    if (!string.IsNullOrEmpty(traceDir))
+                        Directory.CreateDirectory(traceDir);
+                    traceFs = new FileStream(safeTracePath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    traceWriter = new StreamWriter(traceFs) { AutoFlush = true };
+                    finalTransport = new TracingJtagTransport(rawTransport, traceWriter, conn.BoardId ?? conn.PartId ?? "target", ownsWriter: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    try { traceWriter?.Dispose(); } catch { }
+                    try { traceFs?.Dispose(); } catch { }
+                    await rawTransport.DisposeAsync().ConfigureAwait(false);
+                    return CommandResult<OpenSession>.Fail(CommandError.Validation("trace_file_failed",
+                        $"Failed opening JTAG trace file '{conn.TracePath}': {ex.Message}"));
+                }
+            }
+            return CommandResult<OpenSession>.Ok(new OpenSession(finalTransport, simFlash));
+        }
+        catch
+        {
+            try { traceWriter?.Dispose(); } catch { }
+            try { traceFs?.Dispose(); } catch { }
+            await rawTransport.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     private static ValueTask<CommandResult<(IFpgaDevice Device, JtagChainSelection? Chain)>> ResolveTargetDeviceAsync(
@@ -662,15 +1118,34 @@ public sealed class ProgrammerService
                 return ValueTask.FromResult(CommandResult<(IFpgaDevice Device, JtagChainSelection? Chain)>.Ok((device, chainSelection)));
             });
 
-    private static ValueTask<CommandResult<ISpiTransport>> OpenSpiFromSessionAsync(
+    private ValueTask<CommandResult<ISpiTransport>> OpenSpiFromSessionAsync(
+        HostAuthorizationPolicy policy,
+        string? workspaceDir,
         HardwareCatalog catalog,
         PartDescriptor? declaredPart,
         AdapterConnectionOptions conn,
         string? bridgePath,
         bool skipLoadBridge,
         OpenSession session,
-        CancellationToken ct) =>
-        ResolveTargetDeviceAsync(catalog, declaredPart, conn, session, ct)
+        CancellationToken ct)
+    {
+        if (!skipLoadBridge)
+        {
+            var bridgeAuth = policy.Authorize(AuthorizationTier.VolatileWrite, "spi.bridge.load");
+            if (bridgeAuth.IsFailure)
+                return ValueTask.FromResult(CommandResult<ISpiTransport>.Fail(bridgeAuth.Error!));
+        }
+
+        string? safeBridgePath = bridgePath;
+        if (!skipLoadBridge && !string.IsNullOrWhiteSpace(bridgePath))
+        {
+            var pathRes = ResolveSafeLocalPath(bridgePath, "bridge", allowGitRef: true);
+            if (pathRes.IsFailure)
+                return ValueTask.FromResult(CommandResult<ISpiTransport>.Fail(pathRes.Error!));
+            safeBridgePath = pathRes.Value!;
+        }
+
+        return ResolveTargetDeviceAsync(catalog, declaredPart, conn, session, ct)
             .EnsureAsync(
                 target => target.Device is ISpiBridgeProvider,
                 target => CommandError.Validation("spi_bridge_unsupported", $"Device '{target.Device.Part.Id}' does not support SPI flash bridging."))
@@ -678,13 +1153,26 @@ public sealed class ProgrammerService
             {
                 var device = target.Device;
                 var bridgeProvider = (ISpiBridgeProvider)device;
-                CommandResult<ReadOnlyMemory<byte>?> bridgeBytesRes = !skipLoadBridge && !string.IsNullOrWhiteSpace(bridgePath)
-                    ? BridgeBitstreamStore.ResolveAndParse(bridgePath, device.Part.DefaultBridgeName).Map(img => (ReadOnlyMemory<byte>?)img.ToContiguousBytes())
+                CommandResult<ReadOnlyMemory<byte>?> bridgeBytesRes = !skipLoadBridge && !string.IsNullOrWhiteSpace(safeBridgePath)
+                    ? BridgeBitstreamStore.ResolveAndParse(
+                            safeBridgePath,
+                            device.Part.DefaultBridgeName,
+                            gitWorkingDirectory: workspaceDir,
+                            restrictGitRootToWorkingDir: workspaceDir is not null)
+                        .Map(img => (ReadOnlyMemory<byte>?)img.ToContiguousBytes())
                     : CommandResult<ReadOnlyMemory<byte>?>.Ok(null);
 
                 return bridgeBytesRes.BindValueTaskAsync(bridgeBytes =>
-                    bridgeProvider.OpenSpiBridgeAsync(new BridgeSelection(bridgePath, skipLoadBridge), bridgeBytes, null, ct));
+                    bridgeProvider.OpenSpiBridgeAsync(new BridgeSelection(safeBridgePath, skipLoadBridge), bridgeBytes, null, ct));
             });
+    }
+
+    private static int ParseCh347Interface(string? channel, string cableId)
+    {
+        if (!string.IsNullOrWhiteSpace(channel) && int.TryParse(channel.Trim(), out int idx) && idx >= 0)
+            return idx;
+        return cableId.Contains("ch347f", StringComparison.OrdinalIgnoreCase) ? 4 : 2;
+    }
 
     private static int ParseFtdiInterface(string? channel) =>
         (channel ?? "A").Trim().ToUpperInvariant() switch
@@ -714,13 +1202,29 @@ public sealed class ProgrammerService
     }
 
     private sealed class DelegateCommand<TRequest, TResponse>(
+        HostAuthorizationPolicy authPolicy,
         CommandDescriptor descriptor,
-        Func<TRequest, CancellationToken, Task<CommandResult<TResponse>>> handler)
+        Func<TRequest, CancellationToken, Task<CommandResult<TResponse>>> handler,
+        Func<TRequest, string?>? confirmationTokenSelector = null)
         : ITypedCommand<TRequest, TResponse>
     {
         public CommandDescriptor Descriptor => descriptor;
         public async Task<CommandResult<TResponse>> ExecuteAsync(TRequest request, CancellationToken cancellationToken)
         {
+            var auth = authPolicy.Authorize(
+                descriptor.RequiredTier,
+                descriptor.Id,
+                confirmationTokenSelector?.Invoke(request));
+            if (auth.IsFailure)
+            {
+                var err = auth.Error!;
+                Log.Warn($"Rejected {descriptor.Id}: {err.Message}",
+                    ("command", descriptor.Id),
+                    ("code", err.Code),
+                    ("phase", err.Phase ?? "authorize"));
+                return CommandResult<TResponse>.Fail(err);
+            }
+
             using var stage = Log.Stage($"command.{descriptor.Id}",
                 ("command", descriptor.Id),
                 ("tier", descriptor.RequiredTier.ToString()));

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Simd;
 
 namespace FpgaLoader.Formats;
 
@@ -80,7 +81,8 @@ public static class XilinxBitParser
             BitOrder: ImageBitOrder.MsbFirst,
             Segments: segments,
             Metadata: metadata,
-            PayloadSha256: ParsedImage.ComputeSha256(segments)));
+            PayloadSha256: ParsedImage.ComputeSha256(segments),
+            Checksum16: BitstreamSimd.Checksum16(payload)));
     }
 
     private static uint? TryExtractIdCode(ReadOnlySpan<byte> afterSync)

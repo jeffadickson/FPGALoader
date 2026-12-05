@@ -87,7 +87,13 @@ public static class CompatArgTranslator
             if (a == "--read-status") { readStatus = true; continue; }
             if (a == "--read-register") { if (!TryNext(args, ref i, out regName)) return BadArg(stderr, a); continue; }
             if (a == "--dfu") { useDfu = true; continue; }
-            if (a == "--altsetting") { if (!TryNextInt(args, ref i, out int alt)) return BadArg(stderr, a); altSetting = (byte)alt; continue; }
+            if (a == "--altsetting")
+            {
+                if (!TryNextInt(args, ref i, out int alt) || alt < 0 || alt > 255)
+                    return BadArg(stderr, a);
+                altSetting = (byte)alt;
+                continue;
+            }
             if (a == "--xvc") { useXvc = true; continue; }
             if (a == "--ip") { if (!TryNext(args, ref i, out remoteIp)) return BadArg(stderr, a); continue; }
             if (a == "--port") { if (!TryNextInt(args, ref i, out int rp)) return BadArg(stderr, a); remotePort = rp; continue; }
@@ -230,7 +236,9 @@ public static class CompatArgTranslator
         var res = await task.ConfigureAwait(false);
         if (res.IsFailure)
         {
-            await stderr.WriteLineAsync($"[{res.Error!.Code}] ({res.Error.Phase}): {res.Error.Message}").ConfigureAwait(false);
+            await stderr.WriteLineAsync($"[{res.Error!.Code}] ({res.Error.Phase ?? "error"}): {res.Error.Message}").ConfigureAwait(false);
+            if (res.Error.OutcomeUnknown && res.Error.Recovery is not null)
+                await stderr.WriteLineAsync($"OutcomeUnknown recovery: {res.Error.Recovery.Guidance}").ConfigureAwait(false);
             return 1;
         }
         await stdout.WriteLineAsync(JsonSerializer.Serialize(res.Value, JsonOptions)).ConfigureAwait(false);

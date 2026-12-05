@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Transports;
@@ -110,17 +111,46 @@ public sealed class JtagChainSelection
     /// <summary>Packs selected DR bytes with 1 BYPASS zero-bit per neighbor TAP before and after.</summary>
     public byte[] PackData(int selectedBitCount, ReadOnlySpan<byte> selectedData)
     {
+        if (selectedBitCount <= 0)
+            return [];
+
         int totalBits = PackDataBitCount(selectedBitCount);
-        byte[] packed = new byte[(totalBits + 7) / 8];
+        byte[] packed = new byte[(totalBits + 7) >> 3];
+        int srcBytes = Math.Min((selectedBitCount + 7) >> 3, selectedData.Length);
+        if (srcBytes == 0)
+            return packed;
+
         int shift = selectedIndex;
-        for (int b = 0; b < selectedBitCount; b++)
+        int byteOffset = shift >> 3;
+        int bitOffset = shift & 7;
+
+        if (bitOffset == 0)
         {
-            bool bit = (b >> 3) < selectedData.Length && ((selectedData[b >> 3] >> (b & 7)) & 1) != 0;
-            if (bit)
+            selectedData[..srcBytes].CopyTo(packed.AsSpan(byteOffset));
+        }
+        else
+        {
+            int rightShift = 8 - bitOffset;
+            for (int i = 0; i < srcBytes; i++)
             {
-                int dst = shift + b;
-                packed[dst >> 3] |= (byte)(1 << (dst & 7));
+                byte cur = selectedData[i];
+                packed[byteOffset + i] |= (byte)(cur << bitOffset);
+                if (byteOffset + i + 1 < packed.Length)
+                    packed[byteOffset + i + 1] |= (byte)(cur >> rightShift);
             }
+        }
+
+        // Zero any trailing garbage bits past selectedBitCount in packed buffer
+        int tailBit = shift + selectedBitCount;
+        int tailByteIdx = tailBit >> 3;
+        int remTailBits = tailBit & 7;
+        if (tailByteIdx < packed.Length)
+        {
+            if (remTailBits > 0)
+                packed[tailByteIdx] &= (byte)((1 << remTailBits) - 1);
+            int clearStart = remTailBits > 0 ? tailByteIdx + 1 : tailByteIdx;
+            if (clearStart < packed.Length)
+                packed.AsSpan(clearStart).Clear();
         }
         return packed;
     }
@@ -128,16 +158,36 @@ public sealed class JtagChainSelection
     /// <summary>Extracts selected DR bits from a full-chain DR capture.</summary>
     public byte[] UnpackData(int selectedBitCount, ReadOnlySpan<byte> fullCapture)
     {
-        int dstBytes = (selectedBitCount + 7) / 8;
+        if (selectedBitCount <= 0)
+            return [];
+
+        int dstBytes = (selectedBitCount + 7) >> 3;
         byte[] output = new byte[dstBytes];
         int shift = selectedIndex;
-        for (int b = 0; b < selectedBitCount; b++)
+        int byteOffset = shift >> 3;
+        int bitOffset = shift & 7;
+
+        if (bitOffset == 0)
         {
-            int src = shift + b;
-            bool bit = (src >> 3) < fullCapture.Length && ((fullCapture[src >> 3] >> (src & 7)) & 1) != 0;
-            if (bit)
-                output[b >> 3] |= (byte)(1 << (b & 7));
+            int copyLen = Math.Min(dstBytes, Math.Max(0, fullCapture.Length - byteOffset));
+            if (copyLen > 0)
+                fullCapture.Slice(byteOffset, copyLen).CopyTo(output);
         }
+        else
+        {
+            int rightShift = 8 - bitOffset;
+            for (int i = 0; i < dstBytes; i++)
+            {
+                int srcIdx = byteOffset + i;
+                byte lo = srcIdx < fullCapture.Length ? (byte)(fullCapture[srcIdx] >> bitOffset) : (byte)0;
+                byte hi = srcIdx + 1 < fullCapture.Length ? (byte)(fullCapture[srcIdx + 1] << rightShift) : (byte)0;
+                output[i] = (byte)(lo | hi);
+            }
+        }
+
+        int rem = selectedBitCount & 7;
+        if (rem != 0 && dstBytes > 0)
+            output[dstBytes - 1] &= (byte)((1 << rem) - 1);
         return output;
     }
 
@@ -170,7 +220,7 @@ public sealed class JtagChainSelection
         const int probeBits = 64 + 512;
         byte[] probeTx = new byte[(probeBits + 7) / 8];
         Array.Fill(probeTx, (byte)0xFF);
-        BitConverter.GetBytes(IrMarker).CopyTo(probeTx, 0);
+        BinaryPrimitives.WriteUInt64LittleEndian(probeTx.AsSpan(0, 8), IrMarker);
 
         var builder = new JtagBatchBuilder(transport.CurrentState);
         var handle = builder.ShiftIr(probeBits, probeTx, captureTdo: true);

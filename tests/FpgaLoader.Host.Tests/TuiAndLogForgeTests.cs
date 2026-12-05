@@ -6,6 +6,7 @@ using LogForge.StaticLogger;
 
 namespace FpgaLoader.Host.Tests;
 
+[Collection("GlobalLogForge")]
 public sealed class TuiAndLogForgeTests
 {
     private static ConsoleKeyInfo Key(char ch, ConsoleKey key = ConsoleKey.NoName) =>

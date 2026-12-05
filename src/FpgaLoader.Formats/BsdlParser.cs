@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Simd;
 
 namespace FpgaLoader.Formats;
 
@@ -31,34 +32,33 @@ public static partial class BsdlParser
 {
     private const int MaxFileBytes = 2 * 1024 * 1024;
 
-    [GeneratedRegex(@"entity\s+([A-Za-z_][A-Za-z0-9_]*)\s+is", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"entity\s+([A-Za-z_][A-Za-z0-9_]*)\s+is", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex EntityRegex();
 
-    [GeneratedRegex(@"attribute\s+INSTRUCTION_LENGTH\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+(\d+)\s*;", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"attribute\s+INSTRUCTION_LENGTH\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+(\d+)\s*;", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex IrLenRegex();
 
-    [GeneratedRegex(@"attribute\s+BOUNDARY_LENGTH\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+(\d+)\s*;", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"attribute\s+BOUNDARY_LENGTH\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+(\d+)\s*;", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex BoundaryLenRegex();
 
-    [GeneratedRegex(@"attribute\s+IDCODE_REGISTER\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"attribute\s+IDCODE_REGISTER\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex IdCodeRegex();
 
-    [GeneratedRegex(@"attribute\s+INSTRUCTION_OPCODE\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"attribute\s+INSTRUCTION_OPCODE\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex OpcodeRegex();
 
-    [GeneratedRegex(@"attribute\s+BOUNDARY_REGISTER\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"attribute\s+BOUNDARY_REGISTER\s+of\s+[A-Za-z0-9_]+\s*:\s*entity\s+is\s+([\s\S]*?);", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex BoundaryRegRegex();
 
     /// <summary>Reads and validates a BSDL file from disk.</summary>
-    public static CommandResult<BsdlDeviceModel> ParseFile(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_not_found", $"BSDL file '{path}' not found."));
-        byte[] bytes = File.ReadAllBytes(path);
-        if (bytes.Length > MaxFileBytes)
-            return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("bsdl_too_large", $"BSDL file exceeds {MaxFileBytes} bytes."));
-        return ParseText(Encoding.UTF8.GetString(bytes));
-    }
+    public static CommandResult<BsdlDeviceModel> ParseFile(string path) =>
+        ImageFormatRegistry.ReadBoundedFile(path, MaxFileBytes, "bsdl_not_found", "bsdl_not_found", "bsdl_too_large", "bsdl_read_failed")
+            .Bind(bytes => ParseText(Encoding.UTF8.GetString(bytes)));
+
+    /// <summary>Asynchronously reads and validates a BSDL file from disk.</summary>
+    public static Task<CommandResult<BsdlDeviceModel>> ParseFileAsync(string path, CancellationToken cancellationToken = default) =>
+        ImageFormatRegistry.ReadBoundedFileAsync(path, MaxFileBytes, "bsdl_not_found", "bsdl_not_found", "bsdl_too_large", "bsdl_read_failed", cancellationToken)
+            .BindAsync(bytes => ParseText(Encoding.UTF8.GetString(bytes)));
 
     /// <summary>Parses BSDL entity attributes into a <see cref="BsdlDeviceModel"/>.</summary>
     public static CommandResult<BsdlDeviceModel> ParseText(string bsdlText)
@@ -116,26 +116,27 @@ public static partial class BsdlParser
         if (opMatch.Success)
         {
             string joined = JoinQuotedLiterals(opMatch.Groups[1].Value);
-            foreach (string entry in joined.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            foreach (string entry in SplitTopLevel(joined))
             {
                 int lp = entry.IndexOf('(');
                 int rp = entry.LastIndexOf(')');
                 if (lp <= 0 || rp <= lp)
                     continue;
                 string name = entry[..lp].Trim();
-                string bitStr = entry[(lp + 1)..rp].Trim();
+                string rawList = entry[(lp + 1)..rp];
+                // IEEE 1149.1 permits comma-separated alternative opcodes; record the first opcode.
+                string bitStr = rawList.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0];
                 if (bitStr.Length != irLen)
                 {
                     return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_opcode_width",
                         $"Opcode '{name}' width {bitStr.Length} does not match INSTRUCTION_LENGTH {irLen}."));
                 }
+                if (bitStr.AsSpan().ContainsAnyExcept(BitstreamSimd.AsciiBinaryChars))
+                    return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_opcode_bits", $"Invalid opcode bit in '{name}'."));
+
                 ulong code = 0;
                 foreach (char ch in bitStr)
-                {
-                    if (ch is not ('0' or '1'))
-                        return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("invalid_bsdl_opcode_bits", $"Invalid opcode bit in '{name}'."));
                     code = (code << 1) | (uint)(ch - '0');
-                }
                 opcodes[name] = code;
             }
         }
@@ -146,15 +147,21 @@ public static partial class BsdlParser
             return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("missing_bsdl_boundary_register", "Missing BOUNDARY_REGISTER attribute."));
 
         string regText = JoinQuotedLiterals(regMatch.Groups[1].Value);
-        var cellPattern = new Regex(@"(\d+)\s*\(\s*([^)]+)\s*\)", RegexOptions.Compiled);
-        foreach (Match cm in cellPattern.Matches(regText))
+        foreach (string entry in SplitTopLevel(regText))
         {
-            int idx = int.Parse(cm.Groups[1].Value, CultureInfo.InvariantCulture);
-            string[] parts = cm.Groups[2].Value.Split(',', StringSplitOptions.TrimEntries);
+            int lp = entry.IndexOf('(');
+            int rp = entry.LastIndexOf(')');
+            if (lp <= 0 || rp <= lp)
+                continue;
+
+            if (!int.TryParse(entry[..lp].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx) || idx < 0)
+                return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("malformed_bsdl_cell", $"Invalid boundary cell index '{entry[..lp].Trim()}'."));
+
+            string[] parts = entry[(lp + 1)..rp].Split(',', StringSplitOptions.TrimEntries);
             if (parts.Length < 4)
                 return CommandResult<BsdlDeviceModel>.Fail(CommandError.Validation("malformed_bsdl_cell", $"Malformed boundary cell {idx}."));
 
-            int? ctrl = parts.Length >= 5 && int.TryParse(parts[4], out int cVal) ? cVal : null;
+            int? ctrl = parts.Length >= 5 && int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out int cVal) ? cVal : null;
             string? disVal = parts.Length >= 6 ? parts[5] : null;
             string? disRes = parts.Length >= 7 ? parts[6] : null;
             cells.Add(new BsdlBoundaryCell(idx, parts[0], parts[1], parts[2], parts[3], ctrl, disVal, disRes));
@@ -175,6 +182,31 @@ public static partial class BsdlParser
 
         return CommandResult<BsdlDeviceModel>.Ok(new BsdlDeviceModel(
             entityName, idVal, idMask, irLen, opcodes, boundaryLen, cells));
+    }
+
+    private static List<string> SplitTopLevel(string input)
+    {
+        var items = new List<string>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < input.Length; i++)
+        {
+            char c = input[i];
+            if (c == '(') depth++;
+            else if (c == ')' && depth > 0) depth--;
+            else if (c == ',' && depth == 0)
+            {
+                string slice = input[start..i].Trim();
+                if (slice.Length > 0) items.Add(slice);
+                start = i + 1;
+            }
+        }
+        if (start < input.Length)
+        {
+            string tail = input[start..].Trim();
+            if (tail.Length > 0) items.Add(tail);
+        }
+        return items;
     }
 
     private static string JoinQuotedLiterals(string raw)

@@ -251,14 +251,27 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
         if (expectedRx > 0)
         {
             var collected = new List<byte>(expectedRx);
+            int emptyPackets = 0;
             while (collected.Count < expectedRx)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                // FTDI bulk IN packets include a 2-byte modem status header
-                var rd = await usb.BulkReadAsync(epIn, Math.Max(64, expectedRx - collected.Count + 2), 5000, cancellationToken).ConfigureAwait(false);
+                int needed = expectedRx - collected.Count + 64;
+                int alignedRead = ((needed + 511) / 512) * 512;
+                var rd = await usb.BulkReadAsync(epIn, alignedRead, 5000, cancellationToken).ConfigureAwait(false);
                 if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
-                if (rd.Value!.Length > 2)
-                    collected.AddRange(rd.Value.AsSpan(2));
+                int added = AppendStrippedFtdiPackets(rd.Value!, 512, collected);
+                if (added == 0)
+                {
+                    if (++emptyPackets > 1024)
+                    {
+                        return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("ftdi_mpsse_read_timeout",
+                            $"Timed out waiting for {expectedRx} TDO bytes (received {collected.Count})."));
+                    }
+                }
+                else
+                {
+                    emptyPackets = 0;
+                }
             }
             rawRx = collected.Take(expectedRx).ToArray();
         }
@@ -281,6 +294,18 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
 
     /// <inheritdoc />
     public ValueTask DisposeAsync() => usb.DisposeAsync();
+
+    internal static int AppendStrippedFtdiPackets(ReadOnlySpan<byte> usbBuffer, int maxPacketSize, List<byte> dst)
+    {
+        int before = dst.Count;
+        for (int off = 0; off < usbBuffer.Length; off += maxPacketSize)
+        {
+            int pktLen = Math.Min(maxPacketSize, usbBuffer.Length - off);
+            if (pktLen > 2)
+                dst.AddRange(usbBuffer.Slice(off + 2, pktLen - 2));
+        }
+        return dst.Count - before;
+    }
 
     private static byte[] UnpackTdo(JtagBatch batch, ReadOnlySpan<byte> rawRx)
     {
@@ -385,12 +410,27 @@ public sealed class FtdiMpsseSpiTransport : ISpiTransport
             return CommandResult<byte[]>.Ok([]);
 
         var collected = new List<byte>(rxLen);
+        int emptyPackets = 0;
         while (collected.Count < rxLen)
         {
-            var rd = await usb.BulkReadAsync(epIn, Math.Max(64, rxLen - collected.Count + 2), 5000, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            int needed = rxLen - collected.Count + 64;
+            int alignedRead = ((needed + 511) / 512) * 512;
+            var rd = await usb.BulkReadAsync(epIn, alignedRead, 5000, cancellationToken).ConfigureAwait(false);
             if (rd.IsFailure) return CommandResult<byte[]>.Fail(rd.Error!);
-            if (rd.Value!.Length > 2)
-                collected.AddRange(rd.Value.AsSpan(2));
+            int added = FtdiMpsseUsbTransport.AppendStrippedFtdiPackets(rd.Value!, 512, collected);
+            if (added == 0)
+            {
+                if (++emptyPackets > 1024)
+                {
+                    return CommandResult<byte[]>.Fail(CommandError.Execution("ftdi_spi_read_timeout",
+                        $"Timed out waiting for {rxLen} SPI bytes (received {collected.Count})."));
+                }
+            }
+            else
+            {
+                emptyPackets = 0;
+            }
         }
         return CommandResult<byte[]>.Ok(collected.Take(rxLen).ToArray());
     }

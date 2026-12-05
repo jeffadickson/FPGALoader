@@ -51,7 +51,8 @@ public sealed record SvfOperation(
     int RunClocks = 0,
     uint? FrequencyHz = null,
     SvfScanData? Scan = null,
-    string? TrstMode = null);
+    string? TrstMode = null,
+    TapState? RunState = null);
 
 /// <summary>Offline-validated SVF execution plan.</summary>
 public sealed record SvfPlan(IReadOnlyList<SvfOperation> Operations);
@@ -65,7 +66,13 @@ public static partial class SvfParser
     /// <summary>Maximum number of compiled SVF operations allowed in a single bounded plan.</summary>
     public const int MaxOperations = 100_000;
 
-    [GeneratedRegex(@"\s+")]
+    /// <summary>Maximum bits allowed in a single SVF SIR/SDR/HIR/HDR/TIR/TDR scan (64 Mbit = 8 MiB).</summary>
+    public const int MaxScanBits = 64 * 1024 * 1024;
+
+    /// <summary>Maximum cumulative allocated payload bytes across all operations in a single SVF plan (64 MiB).</summary>
+    public const long MaxTotalScanBytes = 64L * 1024 * 1024;
+
+    [GeneratedRegex(@"\s+", RegexOptions.None, matchTimeoutMilliseconds: 5000)]
     private static partial Regex WhitespaceRegex();
 
     /// <summary>Parses and validates an SVF script into a typed <see cref="SvfPlan"/>.</summary>
@@ -79,6 +86,7 @@ public static partial class SvfParser
         int stmtStartLine = 1;
         int currentLine = 1;
         bool inLineComment = false;
+        long totalScanBytes = 0;
 
         for (int i = 0; i < svfText.Length; i++)
         {
@@ -111,7 +119,7 @@ public static partial class SvfParser
                         return CommandResult<SvfPlan>.Fail(CommandError.Validation("svf_limit_exceeded",
                             $"SVF exceeds maximum bounded operation count of {MaxOperations}."));
                     }
-                    var compiled = CompileStatement(stmtStartLine, trimmed);
+                    var compiled = CompileStatement(stmtStartLine, trimmed, ref totalScanBytes);
                     if (compiled.IsFailure)
                         return CommandResult<SvfPlan>.Fail(compiled.Error!);
                     ops.Add(compiled.Value!);
@@ -137,9 +145,12 @@ public static partial class SvfParser
         return CommandResult<SvfPlan>.Ok(new SvfPlan(ops));
     }
 
-    private static CommandResult<SvfOperation> CompileStatement(int line, string text)
+    private static CommandResult<SvfOperation> CompileStatement(int line, string text, ref long totalScanBytes)
     {
-        string[] tokens = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var tokRes = TokenizePreservingParens(line, text);
+        if (tokRes.IsFailure)
+            return CommandResult<SvfOperation>.Fail(tokRes.Error!);
+        string[] tokens = tokRes.Value!;
         if (tokens.Length == 0)
             return CommandResult<SvfOperation>.Fail(CommandError.Validation("empty_svf_stmt", $"Line {line}: empty statement."));
 
@@ -152,15 +163,73 @@ public static partial class SvfParser
             "RUNTEST" => CompileRunTest(line, tokens),
             "FREQUENCY" => CompileFrequency(line, tokens),
             "TRST" => CompileTrst(line, tokens),
-            "SIR" => CompileScan(line, SvfCommandKind.Sir, tokens),
-            "SDR" => CompileScan(line, SvfCommandKind.Sdr, tokens),
-            "HIR" => CompileScan(line, SvfCommandKind.Hir, tokens),
-            "HDR" => CompileScan(line, SvfCommandKind.Hdr, tokens),
-            "TIR" => CompileScan(line, SvfCommandKind.Tir, tokens),
-            "TDR" => CompileScan(line, SvfCommandKind.Tdr, tokens),
+            "SIR" => CompileScan(line, SvfCommandKind.Sir, tokens, ref totalScanBytes),
+            "SDR" => CompileScan(line, SvfCommandKind.Sdr, tokens, ref totalScanBytes),
+            "HIR" => CompileScan(line, SvfCommandKind.Hir, tokens, ref totalScanBytes),
+            "HDR" => CompileScan(line, SvfCommandKind.Hdr, tokens, ref totalScanBytes),
+            "TIR" => CompileScan(line, SvfCommandKind.Tir, tokens, ref totalScanBytes),
+            "TDR" => CompileScan(line, SvfCommandKind.Tdr, tokens, ref totalScanBytes),
             _ => CommandResult<SvfOperation>.Fail(CommandError.Validation("unsupported_svf_command",
                 $"Line {line}: unsupported SVF command '{tokens[0]}'.")),
         };
+    }
+
+    private static CommandResult<string[]> TokenizePreservingParens(int line, string text)
+    {
+        var tokens = new List<string>();
+        var cur = new StringBuilder();
+        int parenDepth = 0;
+
+        foreach (char c in text)
+        {
+            if (c == '(')
+            {
+                if (parenDepth == 0 && cur.Length > 0)
+                {
+                    tokens.Add(cur.ToString());
+                    cur.Clear();
+                }
+                parenDepth++;
+                cur.Append(c);
+            }
+            else if (c == ')')
+            {
+                if (parenDepth == 0)
+                {
+                    return CommandResult<string[]>.Fail(CommandError.Validation("invalid_svf_hex_parens",
+                        $"Line {line}: unmatched closing ')'."));
+                }
+                cur.Append(c);
+                parenDepth--;
+                if (parenDepth == 0)
+                {
+                    tokens.Add(cur.ToString());
+                    cur.Clear();
+                }
+            }
+            else if (char.IsWhiteSpace(c) && parenDepth == 0)
+            {
+                if (cur.Length > 0)
+                {
+                    tokens.Add(cur.ToString());
+                    cur.Clear();
+                }
+            }
+            else
+            {
+                cur.Append(c);
+            }
+        }
+
+        if (parenDepth > 0)
+        {
+            return CommandResult<string[]>.Fail(CommandError.Validation("invalid_svf_hex_parens",
+                $"Line {line}: unterminated '(' hex group."));
+        }
+        if (cur.Length > 0)
+            tokens.Add(cur.ToString());
+
+        return CommandResult<string[]>.Ok(tokens.ToArray());
     }
 
     private static CommandResult<SvfOperation> CompileEndState(int line, SvfCommandKind kind, string[] tokens)
@@ -193,12 +262,59 @@ public static partial class SvfParser
             runState = maybeState;
             idx++;
         }
-        if (idx + 1 >= tokens.Length || !int.TryParse(tokens[idx], NumberStyles.Integer, CultureInfo.InvariantCulture, out int clocks) || clocks < 0)
-            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_runtest", $"Line {line}: invalid RUNTEST count."));
-        string unit = tokens[idx + 1].ToUpperInvariant();
-        if (unit is not ("TCK" or "SCK"))
-            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_runtest_unit", $"Line {line}: RUNTEST expects TCK/SCK."));
-        return CommandResult<SvfOperation>.Ok(new SvfOperation(line, SvfCommandKind.RunTest, EndState: runState, RunClocks: clocks));
+
+        if (idx + 1 >= tokens.Length)
+            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_runtest", $"Line {line}: incomplete RUNTEST statement."));
+
+        int clocks = 0;
+        if (int.TryParse(tokens[idx], NumberStyles.Integer, CultureInfo.InvariantCulture, out int countVal)
+            && countVal >= 0
+            && tokens[idx + 1].ToUpperInvariant() is "TCK" or "SCK")
+        {
+            clocks = countVal;
+            idx += 2;
+        }
+        else if (double.TryParse(tokens[idx], NumberStyles.Float, CultureInfo.InvariantCulture, out double minSec)
+                 && minSec >= 0
+                 && tokens[idx + 1].Equals("SEC", StringComparison.OrdinalIgnoreCase))
+        {
+            clocks = (int)Math.Clamp(minSec * 1_000_000.0, 1, 10_000_000);
+            idx += 2;
+        }
+        else
+        {
+            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_runtest", $"Line {line}: invalid RUNTEST count or unit."));
+        }
+
+        // Optional trailing SEC clause or ENDSTATE <state>
+        TapState? endState = null;
+        while (idx < tokens.Length)
+        {
+            if (idx + 1 < tokens.Length
+                && tokens[idx].Equals("ENDSTATE", StringComparison.OrdinalIgnoreCase)
+                && TryParseState(tokens[idx + 1], out var es))
+            {
+                endState = es;
+                idx += 2;
+            }
+            else if (idx + 1 < tokens.Length
+                     && double.TryParse(tokens[idx], NumberStyles.Float, CultureInfo.InvariantCulture, out double extraSec)
+                     && extraSec >= 0
+                     && tokens[idx + 1].Equals("SEC", StringComparison.OrdinalIgnoreCase))
+            {
+                if (clocks == 0)
+                    clocks = (int)Math.Clamp(extraSec * 1_000_000.0, 1, 10_000_000);
+                idx += 2;
+            }
+            else
+            {
+                return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_runtest",
+                    $"Line {line}: unexpected RUNTEST token '{tokens[idx]}'."));
+            }
+        }
+
+        return CommandResult<SvfOperation>.Ok(new SvfOperation(
+            line, SvfCommandKind.RunTest, EndState: endState, RunClocks: clocks, RunState: runState));
     }
 
     private static CommandResult<SvfOperation> CompileFrequency(int line, string[] tokens)
@@ -215,12 +331,25 @@ public static partial class SvfParser
         return CommandResult<SvfOperation>.Ok(new SvfOperation(line, SvfCommandKind.Trst, TrstMode: tokens[1].ToUpperInvariant()));
     }
 
-    private static CommandResult<SvfOperation> CompileScan(int line, SvfCommandKind kind, string[] tokens)
+    private static CommandResult<SvfOperation> CompileScan(int line, SvfCommandKind kind, string[] tokens, ref long totalScanBytes)
     {
-        if (tokens.Length < 2 || !int.TryParse(tokens[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bitCount) || bitCount < 0)
-            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_scan_length", $"Line {line}: invalid bit length."));
+        if (tokens.Length < 2
+            || !int.TryParse(tokens[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bitCount)
+            || bitCount < 0
+            || bitCount > MaxScanBits)
+        {
+            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_scan_length",
+                $"Line {line}: scan bit length must be within 0..{MaxScanBits}."));
+        }
 
-        int byteCount = (bitCount + 7) / 8;
+        int byteCount = (int)(((long)bitCount + 7L) / 8L);
+        if (totalScanBytes + byteCount > MaxTotalScanBytes)
+        {
+            return CommandResult<SvfOperation>.Fail(CommandError.Validation("svf_memory_budget_exceeded",
+                $"Line {line}: cumulative SVF scan buffer exceeds {MaxTotalScanBytes} bytes."));
+        }
+        totalScanBytes += byteCount;
+
         byte[] tdi = new byte[byteCount];
         byte[]? tdo = null;
         byte[]? mask = null;
@@ -240,11 +369,23 @@ public static partial class SvfParser
             switch (kw)
             {
                 case "TDI": tdi = decoded; hasTdi = true; break;
-                case "TDO": tdo = decoded; break;
-                case "MASK": mask = decoded; break;
+                case "TDO":
+                    totalScanBytes += byteCount;
+                    tdo = decoded;
+                    break;
+                case "MASK":
+                    totalScanBytes += byteCount;
+                    mask = decoded;
+                    break;
                 case "SMASK": break;
                 default:
                     return CommandResult<SvfOperation>.Fail(CommandError.Validation("unknown_svf_scan_kw", $"Line {line}: unknown scan parameter '{kw}'."));
+            }
+
+            if (totalScanBytes > MaxTotalScanBytes)
+            {
+                return CommandResult<SvfOperation>.Fail(CommandError.Validation("svf_memory_budget_exceeded",
+                    $"Line {line}: cumulative SVF scan buffer exceeds {MaxTotalScanBytes} bytes."));
             }
         }
 

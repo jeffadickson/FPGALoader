@@ -204,7 +204,12 @@ public static class FpgaTuiController
                 return true;
 
             case 'p':
-                await RunPlanAsync(state, service, catalogOverlayPath, cancellationToken).ConfigureAwait(false);
+                await RunPlanAsync(state, service, catalogOverlayPath, preferFlash: key.KeyChar == 'P', cancellationToken).ConfigureAwait(false);
+                return true;
+
+            case '?':
+                state.LastError = null;
+                state.StatusBanner = "Keys: [1-4] tabs  [d] detect  [o] doctor  [p] sram plan  [P] flash plan  [e] image  [x] offset  [g] logs  [m] sim  [q] quit";
                 return true;
 
             case 's':
@@ -440,9 +445,11 @@ public static class FpgaTuiController
         }
     }
 
-    private static async Task RunPlanAsync(FpgaTuiState state, ProgrammerService service, string? overlay, CancellationToken ct)
+    private static async Task RunPlanAsync(FpgaTuiState state, ProgrammerService service, string? overlay, bool preferFlash, CancellationToken ct)
     {
-        string op = string.IsNullOrWhiteSpace(state.ImagePath) ? "chain.detect" : "sram.load";
+        string op = string.IsNullOrWhiteSpace(state.ImagePath)
+            ? "chain.detect"
+            : (preferFlash || state.FlashOffset > 0 || state.BulkErase ? "flash.write" : "sram.load");
         var res = await service.Registry.ExecuteAsync<PlanCompileRequest, ProgrammingPlan>(
             "plan.compile", new(op, state.BuildConnectionOptions(overlay), string.IsNullOrWhiteSpace(state.ImagePath) ? null : state.ImagePath,
                 FlashOffset: state.FlashOffset, BulkErase: state.BulkErase, Verify: state.VerifyAfterWrite), ct).ConfigureAwait(false);

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Simd;
 using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Jtag;
 using FpgaLoader.Memory;
@@ -57,8 +58,11 @@ public sealed class SimulatedSpiFlash : ISpiTransport
     }
 
     /// <inheritdoc />
-    public ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken) =>
-        ValueTask.FromResult(CommandResult<uint>.Ok(requestedHz));
+    public ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(CommandResult<uint>.Ok(requestedHz));
+    }
 
     /// <inheritdoc />
     public ValueTask<CommandResult<byte[]>> TransferAsync(
@@ -102,6 +106,10 @@ public sealed class SimulatedSpiFlash : ISpiTransport
                 fourByteMode = true;
                 return ValueTask.FromResult(CommandResult<byte[]>.Ok(Array.Empty<byte>()));
 
+            case 0xE9: // Exit 4B
+                fourByteMode = false;
+                return ValueTask.FromResult(CommandResult<byte[]>.Ok(Array.Empty<byte>()));
+
             case 0x01 when span.Length >= 2: // WRSR
                 if (writeEnabled) statusReg = (byte)(span[1] & 0xFC);
                 writeEnabled = false;
@@ -114,13 +122,14 @@ public sealed class SimulatedSpiFlash : ISpiTransport
                     readOut[i] = rAddr + i < memory.Length ? memory[rAddr + i] : (byte)0xFF;
                 return ValueTask.FromResult(CommandResult<byte[]>.Ok(readOut));
 
-            case 0x20 or 0xD8: // Sector/Block Erase
+            case 0x20 or 0x21 or 0x52 or 0xD8 or 0xDC: // Sector/Block Erase (3B & 4B)
                 if (ShouldInjectFault())
                     return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("sim_usb_timeout", "Injected USB timeout during flash erase.")));
                 if (writeEnabled && (statusReg & 0x1C) == 0 && !globalLocked)
                 {
-                    long eAddr = ReadAddress(span, fourByteMode);
-                    int eSize = cmd == 0x20 ? 4096 : 65536;
+                    bool erase4B = cmd is 0x21 or 0xDC || fourByteMode;
+                    long eAddr = ReadAddress(span, erase4B);
+                    int eSize = cmd is 0x20 or 0x21 ? 4096 : cmd == 0x52 ? 32768 : 65536;
                     long baseAddr = (eAddr / eSize) * eSize;
                     for (long a = baseAddr; a < Math.Min(memory.Length, baseAddr + eSize); a++)
                         memory[a] = 0xFF;
@@ -294,6 +303,7 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         ClockHz = Math.Clamp(requestedHz, 1_000, 50_000_000);
         return ValueTask.FromResult(CommandResult<uint>.Ok(ClockHz));
     }
@@ -301,6 +311,7 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public ValueTask<CommandResult<Unit>> ResetToIdleAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         foreach (var tap in taps) tap.Reset();
         CurrentState = TapState.RunTestIdle;
         return ValueTask.FromResult(CommandResult<Unit>.Ok(Unit.Value));
@@ -427,21 +438,31 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
                 tdoOut[op.TdoOffset + (b >> 3)] |= (byte)(1 << (b & 7));
         }
 
-        // Handle SRAM bitstream shift on active non-bypass TAP
-        foreach (var tap in taps)
+        // Handle SRAM bitstream shift on active non-bypass TAP (slice out selected TAP bits past neighbor BYPASS bits)
+        int bypassCount = taps.Count - 1;
+        for (int tapIdx = 0; tapIdx < taps.Count; tapIdx++)
         {
+            var tap = taps[tapIdx];
             bool isGowinSram = tap.IrWidth == 8 && tap.Instruction == 0x17u;
             bool isXilinxCfgIn = tap.IrWidth == 6 && tap.Instruction == 0x05u;
-            if ((isGowinSram || isXilinxCfgIn) && op.BitCount >= 8)
+            int tapBitLen = op.BitCount - bypassCount;
+            if ((isGowinSram || isXilinxCfgIn) && tapBitLen >= 8 && (tapBitLen & 7) == 0)
             {
-                int byteLen = op.BitCount / 8;
+                int regStart = Math.Max(0, reg.Count - op.BitCount) + tapIdx;
+                int byteLen = tapBitLen / 8;
                 byte[] payload = new byte[byteLen];
-                for (int i = 0; i < byteLen; i++)
-                    payload[i] = buf[op.TdiOffset + i];
+                for (int b = 0; b < tapBitLen && regStart + b < reg.Count; b++)
+                {
+                    if (reg[regStart + b] != 0)
+                        payload[b >> 3] |= (byte)(1 << (b & 7));
+                }
                 tap.LastSramPayload = payload;
                 tap.SramConfigured = true;
             }
         }
+
+        shiftDrCapture.Clear();
+        shiftDrCapture.AddRange(reg);
     }
 
     private static void AppendCapturedDrBits(SimulatedTapDevice tap, List<byte> dst)
@@ -464,7 +485,21 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
             return;
         }
 
-        // Gowin STATUS=0x41 or Xilinx STAT/DONE probe
+        // Xilinx CFG_OUT=0x04 shifts MSB-first big-endian configuration word (bit-reversed per byte on wire)
+        if (tap.IrWidth == 6 && tap.Instruction == 0x04u)
+        {
+            Span<byte> word = stackalloc byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(word, tap.StatusRegister);
+            BitstreamSimd.ReverseBitsInPlace(word);
+            for (int i = 0; i < 4; i++)
+            {
+                for (int b = 0; b < 8; b++)
+                    dst.Add((byte)((word[i] >> b) & 1));
+            }
+            return;
+        }
+
+        // Gowin STATUS=0x41 or legacy probe
         if ((tap.IrWidth == 8 && tap.Instruction == 0x41u) ||
             (tap.IrWidth == 6 && tap.Instruction == 0x14u))
         {

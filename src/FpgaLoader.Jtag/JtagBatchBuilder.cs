@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using FpgaLoader.Abstractions.Transports;
 
 namespace FpgaLoader.Jtag;
@@ -71,6 +72,64 @@ public sealed class JtagBatchBuilder
         return this;
     }
 
+    /// <summary>Appends 5 TMS=1 clocks unconditionally (even if already in Test-Logic-Reset) ending in <see cref="TapState.TestLogicReset"/>.</summary>
+    public JtagBatchBuilder ForceTestLogicReset()
+    {
+        int offset = txBuffer.Count;
+        txBuffer.Add(0b11111); // 5 TMS=1 edges guarantee Test-Logic-Reset from any starting state
+        ops.Add(new JtagOp(JtagOpKind.StateMove, TapState.TestLogicReset, 5, offset, 0, false, false));
+        CurrentState = TapState.TestLogicReset;
+        return this;
+    }
+
+    /// <summary>Clocks <paramref name="clocks"/> TCK cycles while holding in <see cref="CurrentState"/> (IDLE/PAUSE/RESET).</summary>
+    public JtagBatchBuilder ClockInCurrentState(int clocks)
+    {
+        if (clocks <= 0)
+            return this;
+
+        if (CurrentState == TapState.RunTestIdle)
+        {
+            ops.Add(new JtagOp(JtagOpKind.IdleClocks, TapState.RunTestIdle, clocks, 0, 0, false, false));
+            return this;
+        }
+
+        if (CurrentState is TapState.PauseDr or TapState.PauseIr or TapState.ShiftDr or TapState.ShiftIr)
+        {
+            // TMS=0 preserves stable states RunTestIdle/PauseDr/PauseIr/Shift*
+            int remaining = clocks;
+            while (remaining > 0)
+            {
+                int chunk = Math.Min(remaining, 64);
+                int byteLen = (chunk + 7) >> 3;
+                int offset = txBuffer.Count;
+                for (int i = 0; i < byteLen; i++)
+                    txBuffer.Add(0x00);
+                ops.Add(new JtagOp(JtagOpKind.StateMove, CurrentState, chunk, offset, 0, false, false));
+                remaining -= chunk;
+            }
+            return this;
+        }
+
+        if (CurrentState == TapState.TestLogicReset)
+        {
+            int remaining = clocks;
+            while (remaining > 0)
+            {
+                int chunk = Math.Min(remaining, 64);
+                int byteLen = (chunk + 7) >> 3;
+                int offset = txBuffer.Count;
+                for (int i = 0; i < byteLen; i++)
+                    txBuffer.Add(0xFF);
+                ops.Add(new JtagOp(JtagOpKind.StateMove, TapState.TestLogicReset, chunk, offset, 0, false, false));
+                remaining -= chunk;
+            }
+            return this;
+        }
+
+        return Idle(clocks);
+    }
+
     /// <summary>Appends a bounded microsecond delay.</summary>
     public JtagBatchBuilder DelayMicroseconds(int microseconds)
     {
@@ -101,10 +160,15 @@ public sealed class JtagBatchBuilder
             return default;
         }
 
-        int byteCount = (bitCount + 7) / 8;
+        int byteCount = (int)(((uint)bitCount + 7) >> 3);
         int tdiOffset = txBuffer.Count;
-        for (int i = 0; i < byteCount; i++)
-            txBuffer.Add(i < tdiBytes.Length ? tdiBytes[i] : (byte)0);
+        CollectionsMarshal.SetCount(txBuffer, checked(tdiOffset + byteCount));
+        Span<byte> dest = CollectionsMarshal.AsSpan(txBuffer).Slice(tdiOffset, byteCount);
+        int copyLen = Math.Min(byteCount, tdiBytes.Length);
+        if (copyLen > 0)
+            tdiBytes[..copyLen].CopyTo(dest);
+        if (copyLen < byteCount)
+            dest[copyLen..].Clear();
 
         int tdoOffset = 0;
         if (captureTdo)

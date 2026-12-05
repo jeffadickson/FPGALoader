@@ -41,6 +41,26 @@ dotnet run --project src/FpgaLoader.Cli.Compat -c Release -- --detect --simulate
 dotnet run --project src/FpgaLoader.Cli -c Release -- mcp --simulate --enable-sram
 ```
 
+## Read-Only Git Bitstream Checkout (`git:<rev>:<path>`) & Hash Pinning
+
+FPGALoader supports loading and inspecting bitstreams directly from a local Git object without modifying your working tree, touching submodules, or executing Git checkout filters/hooks:
+
+```bash
+# Inspect or plan a bitstream from a specific commit or tag
+dotnet run --project src/FpgaLoader.Cli -c Release -- image inspect git:HEAD~1:builds/top.fs
+dotnet run --project src/FpgaLoader.Cli -c Release -- plan sram.load git:v1.2.0:builds/top.fs --board tangprimer20k --simulate
+
+# Load SRAM or program flash directly from Git with optional SHA-256 verification
+dotnet run --project src/FpgaLoader.Cli -c Release -- sram load git:main:builds/top.fs --board tangprimer20k --simulate --expected-sha256 <64-hex>
+dotnet run --project src/FpgaLoader.Cli -c Release -- flash write git:HEAD:builds/fw.bin --board tangprimer20k --simulate --verify --expected-sha256 <64-hex>
+```
+
+Security and provenance guarantees:
+- Uses strictly read-only local `git cat-file` plumbing (`-c core.autocrlf=false`, non-interactive) with timeout and bounded size (`64 MiB` default).
+- Rejects remote URLs, flag injection (leading `-`), control characters, rooted paths, and `..` traversal segments.
+- When hosted under restricted servers (such as `fpgaloader mcp`), Git resolution is confined to the server's workspace repository root.
+- Records resolved `git_repo`, `git_rev`, `git_commit`, and `git_path` inside `ParsedImage.Metadata`.
+
 ## Documentation & Requirements
 
 - [Architecture & Parity Matrix](docs/architecture.md)

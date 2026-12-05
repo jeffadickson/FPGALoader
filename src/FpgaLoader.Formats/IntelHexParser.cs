@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using FpgaLoader.Abstractions.Commands;
@@ -10,6 +11,7 @@ namespace FpgaLoader.Formats;
 /// </summary>
 public static class IntelHexParser
 {
+    private static readonly SearchValues<char> HexChars = SearchValues.Create("0123456789abcdefABCDEF");
     /// <summary>Parses an Intel HEX or MCS ASCII file into coalesced <see cref="ImageSegment"/> entries.</summary>
     public static CommandResult<ParsedImage> Parse(ReadOnlySpan<byte> rawBytes)
     {
@@ -125,6 +127,11 @@ public static class IntelHexParser
 
     private static bool TryDecodeHex(ReadOnlySpan<char> hex, out byte[] bytes)
     {
+        if (hex.ContainsAnyExcept(HexChars))
+        {
+            bytes = [];
+            return false;
+        }
         bytes = new byte[hex.Length / 2];
         for (int i = 0; i < bytes.Length; i++)
         {

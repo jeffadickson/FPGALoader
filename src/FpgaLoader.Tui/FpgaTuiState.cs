@@ -59,6 +59,16 @@ public enum TuiPendingAction
     ResetDevice = 3,
 }
 
+/// <summary>Atomic immutable view snapshot of log state captured for single-frame rendering.</summary>
+public sealed record TuiLogSnapshot(
+    StaticLogRecord[] Logs,
+    bool LoggingEnabled,
+    bool LogPaused,
+    StaticLogLevel LogMinLevel,
+    string LogSearchFilter,
+    int BufferedWhilePausedCount,
+    LogForgeOptions? ActiveLogOptions);
+
 /// <summary>Mutable UI and session state for the FPGALoader ANSI TUI.</summary>
 public sealed class FpgaTuiState : IDisposable
 {
@@ -66,7 +76,10 @@ public sealed class FpgaTuiState : IDisposable
     private readonly List<StaticLogRecord> logBuffer = [];
     private readonly List<StaticLogRecord> pausedLogBuffer = [];
     private readonly Lock logLock = new();
+    private readonly Lock logTransitionLock = new();
     private int? logSinkId;
+    private bool disposed;
+    private bool ownsLoggingState;
 
     /// <summary>Currently active tab.</summary>
     public TuiTab ActiveTab { get; set; } = TuiTab.Dashboard;
@@ -117,10 +130,10 @@ public sealed class FpgaTuiState : IDisposable
     public string CatalogFilter { get; set; } = string.Empty;
 
     /// <summary>Highlighted row index inside the filtered catalog view.</summary>
-    public int SelectedCatalogIndex { get; set; }
+    public int SelectedCatalogIndex { get => field; set => field = Math.Max(0, value); }
 
     /// <summary>Scroll offset inside the catalog table.</summary>
-    public int CatalogScrollOffset { get; set; }
+    public int CatalogScrollOffset { get => field; set => field = Math.Max(0, value); }
 
     /// <summary>True when LogForge telemetry streaming into the TUI is enabled.</summary>
     public bool LoggingEnabled { get; set; }
@@ -141,7 +154,7 @@ public sealed class FpgaTuiState : IDisposable
     public StaticLogLevel LogMinLevel { get; set; } = StaticLogLevel.Info;
 
     /// <summary>Scroll offset from bottom of filtered log records.</summary>
-    public int LogScrollOffset { get; set; }
+    public int LogScrollOffset { get => field; set => field = Math.Max(0, value); }
 
     /// <summary>Number of log records buffered while <see cref="LogPaused"/> is true.</summary>
     public int BufferedWhilePausedCount
@@ -209,54 +222,72 @@ public sealed class FpgaTuiState : IDisposable
     }
 
     /// <summary>Returns a thread-safe snapshot of log records filtered by <see cref="LogMinLevel"/> and <see cref="LogSearchFilter"/>.</summary>
-    public StaticLogRecord[] SnapshotLogs()
-    {
-        string filter = LogSearchFilter.Trim();
-        bool hasFilter = !string.IsNullOrEmpty(filter);
+    public StaticLogRecord[] SnapshotLogs() => SnapshotViewState().Logs;
 
+    /// <summary>Returns an atomic immutable view snapshot of log buffer and display flags.</summary>
+    public TuiLogSnapshot SnapshotViewState()
+    {
         lock (logLock)
         {
-            if (logBuffer.Count == 0)
-                return [];
+            string filter = LogSearchFilter.Trim();
+            bool hasFilter = !string.IsNullOrEmpty(filter);
 
-            var result = new List<StaticLogRecord>(logBuffer.Count);
-            foreach (var r in logBuffer)
+            StaticLogRecord[] logs;
+            if (logBuffer.Count == 0)
             {
-                if (r.Level < LogMinLevel)
-                    continue;
-                if (hasFilter && !MatchesLogFilter(r, filter))
-                    continue;
-                result.Add(r);
+                logs = [];
             }
-            return [.. result];
+            else
+            {
+                var result = new List<StaticLogRecord>(logBuffer.Count);
+                foreach (var r in logBuffer)
+                {
+                    if (r.Level < LogMinLevel)
+                        continue;
+                    if (hasFilter && !MatchesLogFilter(r, filter))
+                        continue;
+                    result.Add(r);
+                }
+                logs = [.. result];
+            }
+
+            return new TuiLogSnapshot(
+                logs,
+                LoggingEnabled,
+                LogPaused,
+                LogMinLevel,
+                LogSearchFilter,
+                pausedLogBuffer.Count,
+                ActiveLogOptions);
         }
     }
 
     /// <summary>Attaches or detaches the in-process LogForge sink to match <see cref="LoggingEnabled"/>.</summary>
     public void SyncLogSubscription()
     {
+        bool shouldAttach;
+        lock (logLock)
+            shouldAttach = !disposed && LoggingEnabled && !logSinkId.HasValue;
+
         if (!LoggingEnabled)
         {
             DetachLogSink();
             return;
         }
-
-        bool needsAttach;
-        lock (logLock)
-            needsAttach = !logSinkId.HasValue;
-        if (!needsAttach)
+        if (!shouldAttach)
             return;
 
         int id = Log.AddFilteredSink(AppendLog, StaticLogLevel.Trace);
-        bool duplicate = false;
+        bool keep = false;
         lock (logLock)
         {
-            if (logSinkId.HasValue)
-                duplicate = true;
-            else
+            if (!disposed && LoggingEnabled && !logSinkId.HasValue)
+            {
                 logSinkId = id;
+                keep = true;
+            }
         }
-        if (duplicate)
+        if (!keep)
             Log.RemoveSink(id);
     }
 
@@ -279,37 +310,62 @@ public sealed class FpgaTuiState : IDisposable
     /// </summary>
     public bool SetLoggingEnabled(bool enabled)
     {
-        if (enabled)
+        bool result;
+        lock (logTransitionLock)
         {
-            StaticLogLevel targetLevel = LogMinLevel == StaticLogLevel.Off ? StaticLogLevel.Info : LogMinLevel;
-            LogMinLevel = targetLevel;
-            if (ActiveLogOptions is null)
+            if (enabled)
             {
-                ActiveLogOptions = new LogForgeOptions(MinimumLevel: targetLevel, EnableBacktrace: true);
-                LogForgeTelemetry.ConfigureHost(ActiveLogOptions);
+                bool configureHost = false;
+                LogForgeOptions? activeOpts;
+                StaticLogLevel targetLevel;
+                lock (logLock)
+                {
+                    if (disposed)
+                        return false;
+                    targetLevel = LogMinLevel == StaticLogLevel.Off ? StaticLogLevel.Info : LogMinLevel;
+                    LogMinLevel = targetLevel;
+                    ownsLoggingState = true;
+                    if (ActiveLogOptions is null)
+                    {
+                        ActiveLogOptions = new LogForgeOptions(MinimumLevel: targetLevel, EnableBacktrace: true);
+                        configureHost = true;
+                    }
+                    activeOpts = ActiveLogOptions;
+                    LoggingEnabled = true;
+                }
+
+                if (configureHost)
+                {
+                    LogForgeTelemetry.ConfigureHost(activeOpts!);
+                }
+                else
+                {
+                    Log.SetEnabled(true);
+                    Log.SetMinimumLevel(targetLevel);
+                    if (activeOpts is { EnableBacktrace: true })
+                        Log.EnableBacktrace(Math.Max(1, activeOpts.BacktraceCapacity), StaticLogLevel.Debug, autoDumpOnError: true);
+                }
+                SyncLogSubscription();
+                result = true;
             }
             else
             {
-                Log.SetEnabled(true);
-                Log.SetMinimumLevel(targetLevel);
-            }
-            LoggingEnabled = true;
-            SyncLogSubscription();
-        }
-        else
-        {
-            LoggingEnabled = false;
-            DetachLogSink();
-            bool hasExternalSinks = !string.IsNullOrWhiteSpace(ActiveLogOptions?.FilePath)
-                                    || !string.IsNullOrWhiteSpace(ActiveLogOptions?.TcpEndpoint)
-                                    || !string.IsNullOrWhiteSpace(ActiveLogOptions?.UdpEndpoint);
-            if (!hasExternalSinks)
-            {
-                Log.DisableBacktrace();
-                Log.SetEnabled(false);
+                bool hasExternalSinks;
+                lock (logLock)
+                {
+                    LoggingEnabled = false;
+                    hasExternalSinks = HasExternalSinks(ActiveLogOptions);
+                }
+                DetachLogSink();
+                if (!hasExternalSinks)
+                {
+                    Log.DisableBacktrace();
+                    Log.SetEnabled(false);
+                }
+                result = false;
             }
         }
-        return LoggingEnabled;
+        return result;
     }
 
     /// <summary>Toggles pause state for the live TUI log buffer, flushing buffered records on resume.</summary>
@@ -342,8 +398,34 @@ public sealed class FpgaTuiState : IDisposable
         Simulate: Simulate,
         CatalogOverlayPath: catalogOverlayPath);
 
-    /// <summary>Detaches any attached LogForge sink when disposing the TUI session state.</summary>
-    public void Dispose() => DetachLogSink();
+    /// <summary>Detaches any attached LogForge sink and restores zero-overhead LogForge state when owned.</summary>
+    public void Dispose()
+    {
+        lock (logTransitionLock)
+        {
+            bool restoreZeroOverhead;
+            lock (logLock)
+            {
+                if (disposed)
+                    return;
+                disposed = true;
+                restoreZeroOverhead = ownsLoggingState && !HasExternalSinks(ActiveLogOptions);
+                LoggingEnabled = false;
+            }
+
+            DetachLogSink();
+            if (restoreZeroOverhead)
+            {
+                Log.DisableBacktrace();
+                Log.SetEnabled(false);
+            }
+        }
+    }
+
+    private static bool HasExternalSinks(LogForgeOptions? options) =>
+        !string.IsNullOrWhiteSpace(options?.FilePath)
+        || !string.IsNullOrWhiteSpace(options?.TcpEndpoint)
+        || !string.IsNullOrWhiteSpace(options?.UdpEndpoint);
 
     private static bool MatchesLogFilter(StaticLogRecord r, string filter)
     {

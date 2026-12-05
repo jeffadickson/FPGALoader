@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Text;
 using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Simd;
 
 namespace FpgaLoader.Formats;
 
@@ -25,6 +27,7 @@ public static class GowinFsParser
 
         string? line;
         int lineNum = 0;
+        Span<byte> stackScratch = stackalloc byte[256];
         while ((line = reader.ReadLine()) is not null)
         {
             lineNum++;
@@ -56,20 +59,24 @@ public static class GowinFsParser
             }
 
             int lineStartIdx = wireBytes.Count;
-            for (int i = 0; i < trimmed.Length; i += 8)
+            int lineByteCount = trimmed.Length >> 3;
+            byte[]? rented = lineByteCount > stackScratch.Length ? ArrayPool<byte>.Shared.Rent(lineByteCount) : null;
+            Span<byte> lineDest = rented is not null
+                ? rented.AsSpan(0, lineByteCount)
+                : stackScratch[..lineByteCount];
+            try
             {
-                byte value = 0;
-                for (int b = 0; b < 8; b++)
+                if (!BitstreamSimd.TryPackAsciiBits(trimmed.AsSpan(), lineDest, out int invalidIdx))
                 {
-                    char ch = trimmed[i + b];
-                    if (ch is not ('0' or '1'))
-                    {
-                        return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_bit_char",
-                            $"Line {lineNum}: unexpected character '{ch}' in Gowin .fs binary record."));
-                    }
-                    value = (byte)((value << 1) | (ch - '0'));
+                    return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_bit_char",
+                        $"Line {lineNum}: unexpected character '{trimmed[invalidIdx]}' in Gowin .fs binary record."));
                 }
-                wireBytes.Add(value);
+                wireBytes.AddRange(lineDest);
+            }
+            finally
+            {
+                if (rented is not null)
+                    ArrayPool<byte>.Shared.Return(rented);
             }
 
             // Record opcode 0x06 carries the 32-bit target IDCODE in bytes [4..8] in standard Gowin .fs files.
@@ -105,16 +112,27 @@ public static class GowinFsParser
             Checksum16: crc));
     }
 
+    private static readonly ushort[] Crc16ArcTable = BuildCrc16ArcTable();
+
     /// <summary>Computes standard reflected CRC-16 (poly 0xA001 / 0x8005) for frame integrity tracking.</summary>
     public static ushort ComputeCrc16Arc(ReadOnlySpan<byte> data)
     {
         ushort crc = 0;
         foreach (byte b in data)
-        {
-            crc ^= b;
-            for (int bit = 0; bit < 8; bit++)
-                crc = (ushort)((crc & 1) != 0 ? (crc >> 1) ^ 0xA001 : crc >> 1);
-        }
+            crc = (ushort)((crc >> 8) ^ Crc16ArcTable[(crc ^ b) & 0xFF]);
         return crc;
+    }
+
+    private static ushort[] BuildCrc16ArcTable()
+    {
+        var table = new ushort[256];
+        for (int i = 0; i < 256; i++)
+        {
+            ushort c = (ushort)i;
+            for (int bit = 0; bit < 8; bit++)
+                c = (ushort)((c & 1) != 0 ? (c >> 1) ^ 0xA001 : c >> 1);
+            table[i] = c;
+        }
+        return table;
     }
 }

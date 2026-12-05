@@ -110,7 +110,8 @@ public sealed record SramLoadRequest(
     string ImagePath,
     string? FileType = null,
     bool DryRun = false,
-    bool SkipReset = false);
+    bool SkipReset = false,
+    string? ExpectedSha256 = null);
 
 /// <summary>Request for <c>flash.write</c>.</summary>
 public sealed record FlashWriteRequest(
@@ -125,7 +126,8 @@ public sealed record FlashWriteRequest(
     string TargetFlash = "primary",
     string? BridgePath = null,
     bool SkipLoadBridge = false,
-    bool DryRun = false);
+    bool DryRun = false,
+    string? ExpectedSha256 = null);
 
 /// <summary>Receipt for <c>flash.write</c>.</summary>
 public sealed record FlashWriteReceipt(

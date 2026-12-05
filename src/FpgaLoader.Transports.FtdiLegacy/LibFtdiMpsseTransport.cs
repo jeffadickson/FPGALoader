@@ -97,7 +97,7 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
             _ = instance.ftdiSetBitmode(ctx, 0x0B, 0x02);
             var (div, _) = FtdiMpsseCodec.ComputeDivisor(clockHz);
             byte[] init = FtdiMpsseCodec.BuildInitSequence(div, divideBy5: false);
-            var wr = instance.WriteAll(init);
+            var wr = instance.WriteAll(init, CancellationToken.None);
             if (wr.IsFailure)
             {
                 instance.DisposeSync();
@@ -114,13 +114,14 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
         }
     }
 
-    private unsafe CommandResult<Unit> WriteAll(ReadOnlySpan<byte> data)
+    private unsafe CommandResult<Unit> WriteAll(ReadOnlySpan<byte> data, CancellationToken ct)
     {
         fixed (byte* ptr = data)
         {
             int sent = 0;
             while (sent < data.Length)
             {
+                ct.ThrowIfCancellationRequested();
                 int rc = ftdiWriteData(ftdiCtx, ptr + sent, data.Length - sent);
                 if (rc <= 0)
                     return CommandResult<Unit>.Fail(CommandError.Execution("libftdi_write_failed", $"ftdi_write_data returned {rc}."));
@@ -147,6 +148,7 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
                 {
                     if (++idlePolls > 5000)
                         return CommandResult<byte[]>.Fail(CommandError.Execution("libftdi_read_timeout", "Timed out waiting for libftdi TDO data."));
+                    Thread.Sleep(1);
                     continue;
                 }
                 read += rc;
@@ -160,7 +162,7 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
     public ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
         var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
-        var wr = WriteAll([0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)]);
+        var wr = WriteAll([0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)], cancellationToken);
         return ValueTask.FromResult(wr.IsFailure ? CommandResult<uint>.Fail(wr.Error!) : CommandResult<uint>.Ok(actual));
     }
 
@@ -180,7 +182,7 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
         var (commands, expectedRx) = FtdiMpsseCodec.EncodeBatch(batch);
         if (commands.Length > 0)
         {
-            var wr = WriteAll(commands);
+            var wr = WriteAll(commands, cancellationToken);
             if (wr.IsFailure) return ValueTask.FromResult(CommandResult<JtagBatchResult>.Fail(wr.Error!));
         }
 

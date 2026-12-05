@@ -13,7 +13,7 @@ public sealed record CommandResult<T>
     private readonly Result<T, CommandError> inner;
 
     /// <summary>Success payload when <see cref="IsSuccess"/> is true.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public T? Value => inner.TryGetValue(out T? value) ? value : default;
 
     /// <summary>Failure details when <see cref="IsFailure"/> is true.</summary>

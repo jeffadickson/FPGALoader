@@ -1,5 +1,7 @@
+using System.Buffers.Binary;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Simd;
 using FpgaLoader.Abstractions.Transports;
 
 namespace FpgaLoader.Transports.Usb;
@@ -8,8 +10,11 @@ namespace FpgaLoader.Transports.Usb;
 public sealed class Ch347JtagTransport : IBatchedJtagTransport
 {
     private const byte CmdClockInit = 0xD0;
+    private const byte CmdBitOpRead = 0xD1;
     private const byte CmdBitOp = 0xD2;
     private const byte CmdShiftWriteRead = 0xD3;
+    private const byte CmdShiftWriteOnly = 0xD4;
+    private const int MaxShiftBytesPerPacket = 4096;
     private readonly IUsbEndpointIo usb;
     private readonly byte epIn;
     private readonly byte epOut;
@@ -29,7 +34,7 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
         this.epOut = epOut;
     }
 
-    /// <summary>Encodes a CH347 clock-init frame (divisor index 0..5).</summary>
+    /// <summary>Encodes a CH347 clock-init frame (divisor index 0..7).</summary>
     public static byte[] BuildClockFrame(uint requestedHz, out uint actualHz)
     {
         uint[] speeds = [468_750, 937_500, 1_875_000, 3_750_000, 7_500_000, 15_000_000, 30_000_000, 60_000_000];
@@ -67,48 +72,139 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
         byte[] tdoOut = new byte[batch.ExpectedTdoBufferLength];
-        var tdiBuf = batch.TdiAndTmsBuffer.Span;
+        var tdiBuf = batch.TdiAndTmsBuffer;
 
         foreach (var op in batch.Ops)
         {
-            if (op.Kind == JtagOpKind.StateMove)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (op.Kind == JtagOpKind.StateMove && op.BitCount > 0)
             {
-                var frame = new List<byte> { CmdBitOp, (byte)(op.BitCount * 2), 0x00 };
-                for (int b = 0; b < op.BitCount; b++)
-                {
-                    bool tms = ((tdiBuf[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0;
-                    byte level = (byte)(tms ? 0x02 : 0x00);
-                    frame.Add(level);
-                    frame.Add((byte)(level | 0x01));
-                }
-                var wr = await usb.BulkWriteAsync(epOut, frame.ToArray(), 2000, cancellationToken).ConfigureAwait(false);
-                if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                var err = await ClockBitSequenceAsync(op.BitCount, b =>
+                    ((tdiBuf.Span[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0, _ => false, null, 0, cancellationToken).ConfigureAwait(false);
+                if (err.IsFailure) return CommandResult<JtagBatchResult>.Fail(err.Error!);
                 CurrentState = op.TargetState;
+            }
+            else if (op.Kind == JtagOpKind.IdleClocks && op.BitCount > 0)
+            {
+                var err = await ClockBitSequenceAsync(op.BitCount, _ => false, _ => false, null, 0, cancellationToken).ConfigureAwait(false);
+                if (err.IsFailure) return CommandResult<JtagBatchResult>.Fail(err.Error!);
             }
             else if (op.Kind == JtagOpKind.ShiftBits && op.BitCount > 0)
             {
-                int byteLen = (op.BitCount + 7) / 8;
-                byte[] pkt = new byte[3 + byteLen];
-                pkt[0] = CmdShiftWriteRead;
-                pkt[1] = (byte)(byteLen & 0xFF);
-                pkt[2] = (byte)(byteLen >> 8);
-                tdiBuf.Slice(op.TdiOffset, byteLen).CopyTo(pkt.AsSpan(3));
-                var wr = await usb.BulkWriteAsync(epOut, pkt, 5000, cancellationToken).ConfigureAwait(false);
-                if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
-                if (op.CaptureTdo)
+                int mainBits = op.ExitShiftOnLastBit ? op.BitCount - 1 : op.BitCount;
+                int fullBytes = mainBits >> 3;
+                int bytePos = 0;
+
+                // Full-byte bulk shifts via CmdShiftWriteRead / CmdShiftWriteOnly (TMS stays 0)
+                while (bytePos < fullBytes)
                 {
-                    var rd = await usb.BulkReadAsync(epIn, byteLen + 3, 5000, cancellationToken).ConfigureAwait(false);
-                    if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
-                    byte[] rx = rd.Value!;
-                    if (rx.Length > 3)
-                        rx.AsSpan(3, Math.Min(byteLen, rx.Length - 3)).CopyTo(tdoOut.AsSpan(op.TdoOffset));
+                    int chunk = Math.Min(MaxShiftBytesPerPacket, fullBytes - bytePos);
+                    byte[] pkt = new byte[3 + chunk];
+                    pkt[0] = op.CaptureTdo ? CmdShiftWriteRead : CmdShiftWriteOnly;
+                    pkt[1] = (byte)(chunk & 0xFF);
+                    pkt[2] = (byte)(chunk >> 8);
+                    tdiBuf.Span.Slice(op.TdiOffset + bytePos, chunk).CopyTo(pkt.AsSpan(3));
+                    var wr = await usb.BulkWriteAsync(epOut, pkt, 5000, cancellationToken).ConfigureAwait(false);
+                    if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+
+                    if (op.CaptureTdo)
+                    {
+                        var rd = await usb.BulkReadAsync(epIn, chunk + 3, 5000, cancellationToken).ConfigureAwait(false);
+                        if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
+                        byte[] rx = rd.Value!;
+                        if (rx.Length > 3)
+                            rx.AsSpan(3, Math.Min(chunk, rx.Length - 3)).CopyTo(tdoOut.AsSpan(op.TdoOffset + bytePos));
+                    }
+                    bytePos += chunk;
                 }
+
+                // Remainder sub-byte bits + optional TMS=1 exit bit via CmdBitOp
+                int tailStartBit = fullBytes << 3;
+                int tailCount = op.BitCount - tailStartBit;
+                if (tailCount > 0)
+                {
+                    var err = await ClockBitSequenceAsync(
+                        tailCount,
+                        b => op.ExitShiftOnLastBit && b == tailCount - 1,
+                        b =>
+                        {
+                            int srcBit = tailStartBit + b;
+                            return ((tdiBuf.Span[op.TdiOffset + (srcBit >> 3)] >> (srcBit & 7)) & 1) != 0;
+                        },
+                        op.CaptureTdo ? tdoOut : null,
+                        op.TdoOffset,
+                        tailStartBit,
+                        op.CaptureTdo,
+                        cancellationToken).ConfigureAwait(false);
+                    if (err.IsFailure) return CommandResult<JtagBatchResult>.Fail(err.Error!);
+                }
+
                 CurrentState = op.ExitShiftOnLastBit
                     ? (op.TargetState == TapState.ShiftIr ? TapState.Exit1Ir : TapState.Exit1Dr)
                     : op.TargetState;
             }
         }
         return CommandResult<JtagBatchResult>.Ok(new JtagBatchResult(tdoOut));
+    }
+
+    private ValueTask<CommandResult<Unit>> ClockBitSequenceAsync(
+        int bitCount,
+        Func<int, bool> getTms,
+        Func<int, bool> getTdi,
+        byte[]? tdoDst,
+        int tdoBaseOffset,
+        CancellationToken ct) =>
+        ClockBitSequenceAsync(bitCount, getTms, getTdi, tdoDst, tdoBaseOffset, 0, captureTdo: false, ct);
+
+    private async ValueTask<CommandResult<Unit>> ClockBitSequenceAsync(
+        int bitCount,
+        Func<int, bool> getTms,
+        Func<int, bool> getTdi,
+        byte[]? tdoDst,
+        int tdoBaseOffset,
+        int bitBaseIndex,
+        bool captureTdo,
+        CancellationToken ct)
+    {
+        const int maxBitsPerBitOp = 128;
+        int pos = 0;
+        while (pos < bitCount)
+        {
+            int chunk = Math.Min(maxBitsPerBitOp, bitCount - pos);
+            int dataLen = chunk * 2;
+            byte[] pkt = new byte[3 + dataLen];
+            pkt[0] = captureTdo ? CmdBitOpRead : CmdBitOp;
+            pkt[1] = (byte)(dataLen & 0xFF);
+            pkt[2] = (byte)(dataLen >> 8);
+            for (int b = 0; b < chunk; b++)
+            {
+                bool tms = getTms(pos + b);
+                bool tdi = getTdi(pos + b);
+                byte level = (byte)((tms ? 0x02 : 0x00) | (tdi ? 0x10 : 0x00));
+                pkt[3 + b * 2] = level;
+                pkt[4 + b * 2] = (byte)(level | 0x01);
+            }
+            var wr = await usb.BulkWriteAsync(epOut, pkt, 2000, ct).ConfigureAwait(false);
+            if (wr.IsFailure) return CommandResult<Unit>.Fail(wr.Error!);
+            if (captureTdo && tdoDst is not null)
+            {
+                // Drain/capture TDO bit readings if returned by adapter
+                var rd = await usb.BulkReadAsync(epIn, Math.Max(64, chunk + 3), 2000, ct).ConfigureAwait(false);
+                if (rd.IsFailure) return CommandResult<Unit>.Fail(rd.Error!);
+                byte[] rx = rd.Value!;
+                for (int b = 0; b < chunk && 3 + b < rx.Length; b++)
+                {
+                    if ((rx[3 + b] & 0x01) != 0)
+                    {
+                        int dstBit = bitBaseIndex + pos + b;
+                        tdoDst[tdoBaseOffset + (dstBit >> 3)] |= (byte)(1 << (dstBit & 7));
+                    }
+                }
+            }
+            pos += chunk;
+        }
+        return CommandResult<Unit>.Ok(Unit.Value);
     }
 
     /// <inheritdoc />
@@ -143,9 +239,11 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
         this.epOut = epOut;
     }
 
-    /// <summary>Encodes a CMSIS-DAP <c>DAP_JTAG_Sequence</c> command packet.</summary>
+    /// <summary>Encodes a CMSIS-DAP <c>DAP_JTAG_Sequence</c> command packet (1..64 bits per sequence).</summary>
     public static byte[] BuildJtagSequenceFrame(int bitCount, bool tmsHigh, bool captureTdo, ReadOnlySpan<byte> tdi)
     {
+        if (bitCount is <= 0 or > 64)
+            throw new ArgumentOutOfRangeException(nameof(bitCount), "CMSIS-DAP sequence supports 1..64 bits per frame.");
         int cycles = bitCount == 64 ? 0 : bitCount; // CMSIS-DAP encodes 64 as 0
         byte info = (byte)((cycles & 0x3F) | (tmsHigh ? 0x40 : 0x00) | (captureTdo ? 0x80 : 0x00));
         int byteLen = (bitCount + 7) / 8;
@@ -162,7 +260,7 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
     {
         byte[] cmd = new byte[5];
         cmd[0] = DapSwjClock;
-        BitConverter.GetBytes(requestedHz).CopyTo(cmd, 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(cmd.AsSpan(1, 4), requestedHz);
         var rsp = await ExchangeAsync(cmd, cancellationToken).ConfigureAwait(false);
         return rsp.IsFailure ? CommandResult<uint>.Fail(rsp.Error!) : CommandResult<uint>.Ok(requestedHz);
     }
@@ -184,40 +282,68 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
         byte[] tdo = new byte[batch.ExpectedTdoBufferLength];
-        var buf = batch.TdiAndTmsBuffer.Span;
+        var buf = batch.TdiAndTmsBuffer;
 
         foreach (var op in batch.Ops)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             if (op.Kind == JtagOpKind.StateMove)
             {
                 for (int b = 0; b < op.BitCount; b++)
                 {
-                    bool tms = ((buf[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0;
+                    bool tms = ((buf.Span[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0;
                     var rsp = await ExchangeAsync(BuildJtagSequenceFrame(1, tms, false, [0]), cancellationToken).ConfigureAwait(false);
                     if (rsp.IsFailure) return CommandResult<JtagBatchResult>.Fail(rsp.Error!);
                 }
                 CurrentState = op.TargetState;
             }
+            else if (op.Kind == JtagOpKind.IdleClocks && op.BitCount > 0)
+            {
+                int remaining = op.BitCount;
+                byte[] zero = new byte[8];
+                while (remaining > 0)
+                {
+                    int chunkBits = Math.Min(64, remaining);
+                    var rsp = await ExchangeAsync(BuildJtagSequenceFrame(chunkBits, tmsHigh: false, captureTdo: false, zero), cancellationToken).ConfigureAwait(false);
+                    if (rsp.IsFailure) return CommandResult<JtagBatchResult>.Fail(rsp.Error!);
+                    remaining -= chunkBits;
+                }
+            }
             else if (op.Kind == JtagOpKind.ShiftBits && op.BitCount > 0)
             {
                 int main = op.ExitShiftOnLastBit ? op.BitCount - 1 : op.BitCount;
-                if (main > 0)
+                int bitPos = 0;
+                byte[] chunkTdi = new byte[8];
+
+                while (bitPos < main)
                 {
-                    int chunkBytes = (main + 7) / 8;
-                    var rsp = await ExchangeAsync(BuildJtagSequenceFrame(main, false, op.CaptureTdo, buf.Slice(op.TdiOffset, chunkBytes)), cancellationToken).ConfigureAwait(false);
+                    int chunkBits = Math.Min(64, main - bitPos);
+                    int chunkBytes = (chunkBits + 7) >> 3;
+                    Array.Clear(chunkTdi);
+                    ExtractBitSlice(buf.Span, op.TdiOffset, bitPos, chunkBits, chunkTdi);
+
+                    var rsp = await ExchangeAsync(
+                        BuildJtagSequenceFrame(chunkBits, tmsHigh: false, op.CaptureTdo, chunkTdi.AsSpan(0, chunkBytes)),
+                        cancellationToken).ConfigureAwait(false);
                     if (rsp.IsFailure) return CommandResult<JtagBatchResult>.Fail(rsp.Error!);
+
                     if (op.CaptureTdo && rsp.Value!.Length >= 2 + chunkBytes)
-                        rsp.Value.AsSpan(2, chunkBytes).CopyTo(tdo.AsSpan(op.TdoOffset));
+                        InsertBitSlice(rsp.Value.AsSpan(2, chunkBytes), chunkBits, tdo, op.TdoOffset, bitPos);
+
+                    bitPos += chunkBits;
                 }
+
                 if (op.ExitShiftOnLastBit)
                 {
                     int lastIdx = op.BitCount - 1;
-                    byte lastBit = (byte)(((buf[op.TdiOffset + (lastIdx >> 3)] >> (lastIdx & 7)) & 1));
+                    byte lastBit = (byte)((buf.Span[op.TdiOffset + (lastIdx >> 3)] >> (lastIdx & 7)) & 1);
                     var rsp = await ExchangeAsync(BuildJtagSequenceFrame(1, true, op.CaptureTdo, [lastBit]), cancellationToken).ConfigureAwait(false);
                     if (rsp.IsFailure) return CommandResult<JtagBatchResult>.Fail(rsp.Error!);
                     if (op.CaptureTdo && rsp.Value!.Length >= 3 && (rsp.Value[2] & 1) != 0)
                         tdo[op.TdoOffset + (lastIdx >> 3)] |= (byte)(1 << (lastIdx & 7));
                 }
+
                 CurrentState = op.ExitShiftOnLastBit
                     ? (op.TargetState == TapState.ShiftIr ? TapState.Exit1Ir : TapState.Exit1Dr)
                     : op.TargetState;
@@ -229,12 +355,69 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
 
     private async ValueTask<CommandResult<byte[]>> ExchangeAsync(byte[] cmd, CancellationToken ct)
     {
+        CommandResult<byte[]> res;
         if (hid is not null)
-            return await hid.ExchangeReportAsync(cmd, 2000, ct).ConfigureAwait(false);
+        {
+            res = await hid.ExchangeReportAsync(cmd, 2000, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            var wr = await bulk!.BulkWriteAsync(epOut, cmd, 2000, ct).ConfigureAwait(false);
+            if (wr.IsFailure) return CommandResult<byte[]>.Fail(wr.Error!);
+            res = await bulk.BulkReadAsync(epIn, 512, 2000, ct).ConfigureAwait(false);
+        }
 
-        var wr = await bulk!.BulkWriteAsync(epOut, cmd, 2000, ct).ConfigureAwait(false);
-        if (wr.IsFailure) return CommandResult<byte[]>.Fail(wr.Error!);
-        return await bulk.BulkReadAsync(epIn, 512, 2000, ct).ConfigureAwait(false);
+        if (res.IsFailure) return res;
+        if (res.Value!.Length < 2 || res.Value[0] != cmd[0] || res.Value[1] != 0x00)
+        {
+            byte status = res.Value.Length >= 2 ? res.Value[1] : (byte)0xFF;
+            return CommandResult<byte[]>.Fail(CommandError.Execution("cmsisdap_command_failed",
+                $"CMSIS-DAP command 0x{cmd[0]:X2} failed with status 0x{status:X2}."));
+        }
+        return res;
+    }
+
+    private static void ExtractBitSlice(ReadOnlySpan<byte> src, int srcByteOffset, int srcStartBit, int bitCount, Span<byte> dst)
+    {
+        int byteShift = srcStartBit >> 3;
+        int bitOffset = srcStartBit & 7;
+        int dstBytes = (bitCount + 7) >> 3;
+        if (bitOffset == 0)
+        {
+            int copy = Math.Min(dstBytes, Math.Max(0, src.Length - (srcByteOffset + byteShift)));
+            if (copy > 0)
+                src.Slice(srcByteOffset + byteShift, copy).CopyTo(dst);
+            return;
+        }
+        for (int b = 0; b < bitCount; b++)
+        {
+            int sBit = srcStartBit + b;
+            int sByte = srcByteOffset + (sBit >> 3);
+            if (sByte < src.Length && ((src[sByte] >> (sBit & 7)) & 1) != 0)
+                dst[b >> 3] |= (byte)(1 << (b & 7));
+        }
+    }
+
+    private static void InsertBitSlice(ReadOnlySpan<byte> src, int bitCount, byte[] dst, int dstByteOffset, int dstStartBit)
+    {
+        if ((dstStartBit & 7) == 0 && (bitCount & 7) == 0)
+        {
+            int dstOff = dstByteOffset + (dstStartBit >> 3);
+            int copy = Math.Min(bitCount >> 3, Math.Min(src.Length, dst.Length - dstOff));
+            if (copy > 0)
+                src[..copy].CopyTo(dst.AsSpan(dstOff));
+            return;
+        }
+        for (int b = 0; b < bitCount; b++)
+        {
+            if ((b >> 3) < src.Length && ((src[b >> 3] >> (b & 7)) & 1) != 0)
+            {
+                int dBit = dstStartBit + b;
+                int dByte = dstByteOffset + (dBit >> 3);
+                if (dByte < dst.Length)
+                    dst[dByte] |= (byte)(1 << (dBit & 7));
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -244,9 +427,15 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
 /// <summary>Clean-room DirtyJTAG (v1/v2/v3) USB JTAG framer and transport.</summary>
 public sealed class DirtyJtagTransport : IBatchedJtagTransport
 {
+    private const byte CmdSetSig = 0x01;
     private const byte CmdSetFreq = 0x02;
     private const byte CmdXfer = 0x03;
-    private const byte CmdSetSig = 0x01;
+    private const byte CmdClk = 0x06;
+    private const byte SigTck = 0x02;
+    private const byte SigTdi = 0x04;
+    private const byte SigTms = 0x08;
+    private const byte SigReadTdo = 0x80;
+    private const int MaxXferBits = 240; // 30 bytes fits safely inside 64-byte full-speed/512-byte HS USB frames
     private readonly IUsbEndpointIo usb;
     private readonly byte epIn;
     private readonly byte epOut;
@@ -283,8 +472,8 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public async ValueTask<CommandResult<Unit>> ResetToIdleAsync(CancellationToken cancellationToken)
     {
-        // 5 TMS=1 then 1 TMS=0 via SET_SIG
-        byte[] pkt = [CmdSetSig, 0x04, 0x04, 0x04, 0x00]; // TMS mask/val sequence
+        // 5 TCK edges with TMS=1, then 1 TCK edge with TMS=0
+        byte[] pkt = [CmdClk, SigTms, 5, CmdClk, 0x00, 1];
         var wr = await usb.BulkWriteAsync(epOut, pkt, 2000, cancellationToken).ConfigureAwait(false);
         if (wr.IsFailure) return CommandResult<Unit>.Fail(wr.Error!);
         CurrentState = TapState.RunTestIdle;
@@ -295,30 +484,86 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
         byte[] tdo = new byte[batch.ExpectedTdoBufferLength];
-        var buf = batch.TdiAndTmsBuffer.Span;
+        var buf = batch.TdiAndTmsBuffer;
 
         foreach (var op in batch.Ops)
         {
-            if (op.Kind == JtagOpKind.ShiftBits && op.BitCount > 0)
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (op.Kind == JtagOpKind.StateMove && op.BitCount > 0)
             {
-                int byteLen = (op.BitCount + 7) / 8;
-                byte[] pkt = new byte[2 + byteLen];
-                pkt[0] = (byte)(CmdXfer | (op.CaptureTdo ? 0x00 : 0x80));
-                pkt[1] = (byte)Math.Min(op.BitCount, 255);
-                buf.Slice(op.TdiOffset, byteLen).CopyTo(pkt.AsSpan(2));
-                var wr = await usb.BulkWriteAsync(epOut, pkt, 5000, cancellationToken).ConfigureAwait(false);
-                if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
-                if (op.CaptureTdo)
+                var pkt = new List<byte>(op.BitCount * 3);
+                for (int b = 0; b < op.BitCount; b++)
                 {
-                    var rd = await usb.BulkReadAsync(epIn, byteLen, 5000, cancellationToken).ConfigureAwait(false);
-                    if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
-                    byte[] rx = rd.Value!;
-                    rx.AsSpan(0, Math.Min(byteLen, rx.Length)).CopyTo(tdo.AsSpan(op.TdoOffset));
+                    bool tms = ((buf.Span[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0;
+                    pkt.Add(CmdClk);
+                    pkt.Add(tms ? SigTms : (byte)0x00);
+                    pkt.Add(1);
+                }
+                var wr = await usb.BulkWriteAsync(epOut, pkt.ToArray(), 2000, cancellationToken).ConfigureAwait(false);
+                if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                CurrentState = op.TargetState;
+            }
+            else if (op.Kind == JtagOpKind.IdleClocks && op.BitCount > 0)
+            {
+                int remaining = op.BitCount;
+                while (remaining > 0)
+                {
+                    byte chunk = (byte)Math.Min(remaining, 255);
+                    var wr = await usb.BulkWriteAsync(epOut, new byte[] { CmdClk, 0x00, chunk }, 2000, cancellationToken).ConfigureAwait(false);
+                    if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                    remaining -= chunk;
                 }
             }
-            if (op.Kind is JtagOpKind.StateMove or JtagOpKind.ShiftBits)
+            else if (op.Kind == JtagOpKind.ShiftBits && op.BitCount > 0)
             {
-                CurrentState = op.Kind == JtagOpKind.ShiftBits && op.ExitShiftOnLastBit
+                int mainBits = op.ExitShiftOnLastBit ? op.BitCount - 1 : op.BitCount;
+                int fullByteBits = (mainBits >> 3) << 3;
+                int bitPos = 0;
+
+                // Full-byte chunks via CMD_XFER (bit-reverse per byte for DirtyJTAG MSB-first wire convention)
+                while (bitPos < fullByteBits)
+                {
+                    int chunkBits = Math.Min(MaxXferBits, fullByteBits - bitPos);
+                    int chunkBytes = chunkBits >> 3;
+                    int srcByteOffset = op.TdiOffset + (bitPos >> 3);
+
+                    byte[] pkt = new byte[2 + chunkBytes];
+                    pkt[0] = (byte)(CmdXfer | (op.CaptureTdo ? 0x00 : 0x80));
+                    pkt[1] = (byte)chunkBits;
+                    BitstreamSimd.ReverseBits(buf.Span.Slice(srcByteOffset, chunkBytes), pkt.AsSpan(2));
+
+                    var wr = await usb.BulkWriteAsync(epOut, pkt, 5000, cancellationToken).ConfigureAwait(false);
+                    if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                    if (op.CaptureTdo)
+                    {
+                        var rd = await usb.BulkReadAsync(epIn, chunkBytes, 5000, cancellationToken).ConfigureAwait(false);
+                        if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
+                        byte[] rx = rd.Value!;
+                        int rxLen = Math.Min(chunkBytes, rx.Length);
+                        BitstreamSimd.ReverseBits(rx.AsSpan(0, rxLen), tdo.AsSpan(op.TdoOffset + (bitPos >> 3), rxLen));
+                    }
+                    bitPos += chunkBits;
+                }
+
+                // Sub-byte remainder bits and optional final TMS=1 exit bit via CMD_CLK
+                for (int b = fullByteBits; b < op.BitCount; b++)
+                {
+                    bool tdi = ((buf.Span[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0;
+                    bool tms = op.ExitShiftOnLastBit && b == op.BitCount - 1;
+                    byte sig = (byte)((tdi ? SigTdi : 0) | (tms ? SigTms : 0) | (op.CaptureTdo ? SigReadTdo : 0));
+                    var wr = await usb.BulkWriteAsync(epOut, new byte[] { CmdClk, sig, 1 }, 2000, cancellationToken).ConfigureAwait(false);
+                    if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                    if (op.CaptureTdo)
+                    {
+                        var rd = await usb.BulkReadAsync(epIn, 1, 2000, cancellationToken).ConfigureAwait(false);
+                        if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
+                        if (rd.Value!.Length > 0 && (rd.Value[0] & SigTck) != 0)
+                            tdo[op.TdoOffset + (b >> 3)] |= (byte)(1 << (b & 7));
+                    }
+                }
+
+                CurrentState = op.ExitShiftOnLastBit
                     ? (op.TargetState == TapState.ShiftIr ? TapState.Exit1Ir : TapState.Exit1Dr)
                     : op.TargetState;
             }

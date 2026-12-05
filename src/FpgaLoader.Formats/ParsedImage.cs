@@ -63,12 +63,21 @@ public sealed record ParsedImage(
         return buffer;
     }
 
-    /// <summary>Computes lowercase hex SHA-256 over one or more segments.</summary>
+    /// <summary>Computes lowercase hex SHA-256 over one or more segments without extra heap buffers for single segments.</summary>
     public static string ComputeSha256(IReadOnlyList<ImageSegment> segments)
     {
+        if (segments.Count == 1)
+        {
+            Span<byte> digest = stackalloc byte[32];
+            SHA256.HashData(segments[0].Data, digest);
+            return Convert.ToHexStringLower(digest);
+        }
+
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var seg in segments)
             hasher.AppendData(seg.Data);
-        return Convert.ToHexStringLower(hasher.GetHashAndReset());
+        Span<byte> multiDigest = stackalloc byte[32];
+        hasher.TryGetHashAndReset(multiDigest, out _);
+        return Convert.ToHexStringLower(multiDigest);
     }
 }

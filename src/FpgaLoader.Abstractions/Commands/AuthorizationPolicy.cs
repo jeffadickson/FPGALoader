@@ -60,6 +60,8 @@ public sealed record HostAuthorizationPolicy(
             AuthorizationTier.BoundaryDrive when !AllowBoundaryDrive => CommandResult<Unit>.Fail(
                 CommandError.Authorization("boundary_drive_disabled",
                     $"Operation '{operationName}' requires boundary-drive authorization (--allow-drive / AllowBoundaryDrive).")),
+            AuthorizationTier.VolatileWrite or AuthorizationTier.PersistentWrite or AuthorizationTier.RawJtag or AuthorizationTier.BoundaryDrive =>
+                CommandResult<Unit>.Ok(Unit.Value),
             AuthorizationTier.IrreversibleFuse when !AllowIrreversibleFuse => CommandResult<Unit>.Fail(
                 CommandError.Authorization("otp_disabled",
                     $"Operation '{operationName}' targets irreversible OTP/NVCM/eFuse memory and is disabled by policy.")),
@@ -67,7 +69,9 @@ public sealed record HostAuthorizationPolicy(
                 !string.Equals(IrreversibleConfirmationToken, confirmationToken, StringComparison.Ordinal) =>
                 CommandResult<Unit>.Fail(CommandError.Authorization("otp_confirmation_mismatch",
                     $"Operation '{operationName}' requires an explicit matching OTP confirmation token.")),
-            _ => CommandResult<Unit>.Ok(Unit.Value),
+            AuthorizationTier.IrreversibleFuse => CommandResult<Unit>.Ok(Unit.Value),
+            _ => CommandResult<Unit>.Fail(CommandError.Authorization("unsupported_authorization_tier",
+                $"Operation '{operationName}' specifies unsupported authorization tier '{tier}'.")),
         };
     }
 }

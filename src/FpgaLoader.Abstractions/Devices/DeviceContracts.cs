@@ -122,6 +122,14 @@ public interface ISramProgrammable : IFpgaDevice
         ReadOnlyMemory<byte> bitstreamBytes,
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken);
+
+    /// <summary>Loads volatile SRAM bitstream bytes with explicit input bit-order metadata.</summary>
+    ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
+        ReadOnlyMemory<byte> bitstreamBytes,
+        bool isMsbFirst,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        LoadSramAsync(bitstreamBytes, progress, cancellationToken);
 }
 
 /// <summary>Capability trait for opening an <see cref="ISpiTransport"/> tunneled through JTAG.</summary>

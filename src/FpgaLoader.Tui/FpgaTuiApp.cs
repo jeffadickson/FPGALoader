@@ -51,7 +51,14 @@ public static class FpgaTuiApp
                 var waitUntil = DateTime.UtcNow.AddMilliseconds(100);
                 while (DateTime.UtcNow < waitUntil && !cancellationToken.IsCancellationRequested)
                 {
-                    if (Console.KeyAvailable)
+                    bool hasKey = false;
+                    if (!Console.IsInputRedirected)
+                    {
+                        try { hasKey = Console.KeyAvailable; }
+                        catch (InvalidOperationException) { hasKey = false; }
+                    }
+
+                    if (hasKey)
                     {
                         var key = Console.ReadKey(intercept: true);
                         bool keepRunning = await FpgaTuiController.HandleKeyAsync(
@@ -63,6 +70,10 @@ public static class FpgaTuiApp
                     await Task.Delay(15, cancellationToken).ConfigureAwait(false);
                 }
             }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Clean exit on Ctrl+C / host cancellation
         }
         finally
         {
@@ -88,13 +99,13 @@ public static class FpgaTuiApp
 
     private static int SafeWidth()
     {
-        try { return Math.Max(60, Console.WindowWidth); }
+        try { return Math.Max(20, Console.WindowWidth); }
         catch { return 100; }
     }
 
     private static int SafeHeight()
     {
-        try { return Math.Max(16, Console.WindowHeight); }
+        try { return Math.Max(12, Console.WindowHeight); }
         catch { return 30; }
     }
 }

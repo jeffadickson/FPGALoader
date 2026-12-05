@@ -1,4 +1,5 @@
 using FpgaLoader.Abstractions.Commands;
+using FpgaLoader.Abstractions.Simd;
 
 namespace FpgaLoader.Formats;
 
@@ -19,6 +20,7 @@ public static class RawBinaryParser
             BitOrder: ImageBitOrder.MsbFirst,
             Segments: segments,
             Metadata: new Dictionary<string, string> { ["bytes"] = data.Length.ToString() },
-            PayloadSha256: ParsedImage.ComputeSha256(segments)));
+            PayloadSha256: ParsedImage.ComputeSha256(segments),
+            Checksum16: BitstreamSimd.Checksum16(data)));
     }
 }

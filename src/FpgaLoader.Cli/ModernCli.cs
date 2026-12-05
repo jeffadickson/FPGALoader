@@ -27,10 +27,12 @@ public static class ModernCli
         string[] args,
         ProgrammerService? service = null,
         TextWriter? stdout = null,
-        TextWriter? stderr = null)
+        TextWriter? stderr = null,
+        TextReader? stdin = null)
     {
         stdout ??= Console.Out;
         stderr ??= Console.Error;
+        stdin ??= Console.In;
         var svc = service ?? new ProgrammerService(HostAuthorizationPolicy.InteractiveCli);
 
         var root = new RootCommand("FPGALoader universal clean-room FPGA programmer.");
@@ -52,6 +54,7 @@ public static class ModernCli
         var xvcOpt = new Option<bool>("--xvc") { Description = "Connect via Xilinx Virtual Cable TCP." };
         var ipOpt = new Option<string?>("--ip") { Description = "Remote XVC/RBB host IP." };
         var portOpt = new Option<int?>("--port") { Description = "Remote XVC/RBB TCP port." };
+        var sha256Opt = new Option<string?>("--expected-sha256") { Description = "Verify payload SHA-256 equals expected 64-hex digest before hardware access." };
         var enableLoggingOpt = new Option<bool>("--enable-logging") { Description = "Enable LogForge telemetry (and live TUI log streaming)." };
         var logLevelOpt = new Option<string?>("--log-level") { Description = "LogForge minimum level (trace, debug, info, warn, error, fatal, off)." };
         var logFileOpt = new Option<string?>("--log-file") { Description = "Write LogForge NDJSON records to rotating file." };
@@ -72,8 +75,10 @@ public static class ModernCli
             AddLogOptions(c);
         }
 
-        LogForgeOptions? ApplyLogForge(ParseResult r)
+        bool TryApplyLogForge(ParseResult r, out LogForgeOptions? opts, out string? error)
         {
+            opts = null;
+            error = null;
             bool enableLogging = r.GetValue(enableLoggingOpt);
             string? lvlRaw = r.GetValue(logLevelOpt);
             string? file = r.GetValue(logFileOpt);
@@ -81,24 +86,27 @@ public static class ModernCli
             string? udp = r.GetValue(logUdpOpt);
             string? filter = r.GetValue(logFilterOpt);
             if (!enableLogging && lvlRaw is null && file is null && tcp is null && udp is null && filter is null)
-                return null;
+                return true;
 
             StaticLogLevel lvl = StaticLogLevel.Info;
-            if (LogForgeTelemetry.TryParseLevel(lvlRaw, out var parsed))
-                lvl = parsed;
+            if (lvlRaw is not null && !LogForgeTelemetry.TryParseLevel(lvlRaw, out lvl))
+            {
+                error = $"Invalid --log-level '{lvlRaw}'. Expected trace, debug, info, warn, error, fatal, or off.";
+                return false;
+            }
 
-            if (lvl == StaticLogLevel.Off && file is null && tcp is null && udp is null && filter is null && !enableLogging)
+            if (lvl == StaticLogLevel.Off && !enableLogging)
             {
                 Log.SetEnabled(false);
-                return null;
+                return true;
             }
 
             if (enableLogging && lvl == StaticLogLevel.Off)
                 lvl = StaticLogLevel.Info;
 
-            var opts = new LogForgeOptions(lvl, file, tcp, udp, filter, EnableBacktrace: lvl <= StaticLogLevel.Debug || enableLogging);
+            opts = new LogForgeOptions(lvl, file, tcp, udp, filter, EnableBacktrace: lvl <= StaticLogLevel.Debug || enableLogging);
             LogForgeTelemetry.ConfigureHost(opts);
-            return opts;
+            return true;
         }
 
         AdapterConnectionOptions ReadConn(ParseResult r) => new(
@@ -118,10 +126,13 @@ public static class ModernCli
             RemoteIp: r.GetValue(ipOpt),
             RemotePort: r.GetValue(portOpt));
 
-        async Task<int> EmitAsync<TReq, TRes>(string cmdId, TReq req, bool asJson, CancellationToken ct, ParseResult? parseResult = null)
+        async Task<int> EmitAsync<TReq, TRes>(string cmdId, TReq req, bool asJson, CancellationToken ct, ParseResult parseResult)
         {
-            if (parseResult is not null)
-                ApplyLogForge(parseResult);
+            if (!TryApplyLogForge(parseResult, out _, out string? logErr))
+            {
+                await stderr.WriteLineAsync(logErr!).ConfigureAwait(false);
+                return 2;
+            }
             try
             {
                 var res = await svc.Registry.ExecuteAsync<TReq, TRes>(cmdId, req, ct).ConfigureAwait(false);
@@ -152,8 +163,9 @@ public static class ModernCli
         catalogCmd.Arguments.Add(catKindArg);
         catalogCmd.Options.Add(jsonOpt);
         catalogCmd.Options.Add(overlayOpt);
+        AddLogOptions(catalogCmd);
         catalogCmd.SetAction((r, ct) => EmitAsync<CatalogListRequest, CatalogListResponse>(
-            "catalog.list", new(r.GetRequiredValue(catKindArg), r.GetValue(overlayOpt)), r.GetValue(jsonOpt), ct));
+            "catalog.list", new(r.GetRequiredValue(catKindArg), r.GetValue(overlayOpt)), r.GetValue(jsonOpt), ct, r));
 
         // usb scan
         var usbCmd = new Command("usb", "USB adapter discovery.");
@@ -161,15 +173,16 @@ public static class ModernCli
         usbScanCmd.Options.Add(jsonOpt);
         usbScanCmd.Options.Add(simOpt);
         usbScanCmd.Options.Add(overlayOpt);
+        AddLogOptions(usbScanCmd);
         usbScanCmd.SetAction((r, ct) => EmitAsync<UsbScanRequest, UsbDeviceInfo[]>(
-            "usb.scan", new(r.GetValue(simOpt), r.GetValue(overlayOpt)), r.GetValue(jsonOpt), ct));
+            "usb.scan", new(r.GetValue(simOpt), r.GetValue(overlayOpt)), r.GetValue(jsonOpt), ct, r));
         usbCmd.Subcommands.Add(usbScanCmd);
 
         // doctor
         var doctorCmd = new Command("doctor", "Verify adapter connectivity and read-only IDCODE chain.");
         AddConnectionOptions(doctorCmd);
         doctorCmd.SetAction((r, ct) => EmitAsync<AdapterConnectionOptions, DoctorReport>(
-            "doctor.check", ReadConn(r), r.GetValue(jsonOpt), ct));
+            "doctor.check", ReadConn(r), r.GetValue(jsonOpt), ct, r));
 
         // image inspect <file>
         var imageCmd = new Command("image", "Bitstream/container inspection.");
@@ -179,8 +192,9 @@ public static class ModernCli
         imageInspectCmd.Arguments.Add(imgArg);
         imageInspectCmd.Options.Add(ftOpt);
         imageInspectCmd.Options.Add(jsonOpt);
+        AddLogOptions(imageInspectCmd);
         imageInspectCmd.SetAction((r, ct) => EmitAsync<ImageInspectRequest, ImageInspectResponse>(
-            "image.inspect", new(r.GetRequiredValue(imgArg), r.GetValue(ftOpt)), r.GetValue(jsonOpt), ct));
+            "image.inspect", new(r.GetRequiredValue(imgArg), r.GetValue(ftOpt)), r.GetValue(jsonOpt), ct, r));
         imageCmd.Subcommands.Add(imageInspectCmd);
 
         // detect
@@ -199,9 +213,12 @@ public static class ModernCli
         sramLoadCmd.Arguments.Add(sramFileArg);
         sramLoadCmd.Options.Add(ftOpt);
         sramLoadCmd.Options.Add(dryRunOpt);
+        sramLoadCmd.Options.Add(sha256Opt);
         AddConnectionOptions(sramLoadCmd);
         sramLoadCmd.SetAction((r, ct) => EmitAsync<SramLoadRequest, SramLoadReceipt>(
-            "sram.load", new(ReadConn(r), r.GetRequiredValue(sramFileArg), r.GetValue(ftOpt), r.GetValue(dryRunOpt)), r.GetValue(jsonOpt), ct));
+            "sram.load",
+            new(ReadConn(r), r.GetRequiredValue(sramFileArg), r.GetValue(ftOpt), r.GetValue(dryRunOpt), false, r.GetValue(sha256Opt)),
+            r.GetValue(jsonOpt), ct, r));
         sramCmd.Subcommands.Add(sramLoadCmd);
 
         // flash write | dump | erase | protect
@@ -211,6 +228,24 @@ public static class ModernCli
         var bulkOpt = new Option<bool>("--bulk-erase") { Description = "Use full-chip bulk erase." };
         var unprotOpt = new Option<bool>("--unprotect") { Description = "Clear block protection before erase/write." };
         var bridgeOpt = new Option<string?>("--bridge") { Description = "Explicit JTAG-to-SPI bridge bitstream." };
+        var skipBridgeOpt = new Option<bool>("--skip-load-bridge") { Description = "Assume SPI bridge is already loaded." };
+
+        // plan <operation> [file]
+        var planCmd = new Command("plan", "Compile and validate an immutable programming plan without hardware access.");
+        var planOpArg = new Argument<string>("operation");
+        var planFileArg = new Argument<string?>("file") { DefaultValueFactory = _ => null };
+        planCmd.Arguments.Add(planOpArg);
+        planCmd.Arguments.Add(planFileArg);
+        planCmd.Options.Add(ftOpt);
+        planCmd.Options.Add(offsetOpt);
+        planCmd.Options.Add(verifyOpt);
+        planCmd.Options.Add(bulkOpt);
+        AddConnectionOptions(planCmd);
+        planCmd.SetAction((r, ct) => EmitAsync<PlanCompileRequest, ProgrammingPlan>(
+            "plan.compile",
+            new(r.GetRequiredValue(planOpArg), ReadConn(r), r.GetValue(planFileArg), r.GetValue(ftOpt),
+                r.GetValue(offsetOpt), r.GetValue(bulkOpt), r.GetValue(verifyOpt)),
+            r.GetValue(jsonOpt), ct, r));
 
         var flashWriteCmd = new Command("write", "Erase, program, and optionally verify SPI flash.");
         var fwFile = new Argument<string>("file");
@@ -221,13 +256,16 @@ public static class ModernCli
         flashWriteCmd.Options.Add(bulkOpt);
         flashWriteCmd.Options.Add(unprotOpt);
         flashWriteCmd.Options.Add(bridgeOpt);
+        flashWriteCmd.Options.Add(skipBridgeOpt);
         flashWriteCmd.Options.Add(dryRunOpt);
+        flashWriteCmd.Options.Add(sha256Opt);
         AddConnectionOptions(flashWriteCmd);
         flashWriteCmd.SetAction((r, ct) => EmitAsync<FlashWriteRequest, FlashWriteReceipt>(
             "flash.write",
             new(ReadConn(r), r.GetRequiredValue(fwFile), r.GetValue(ftOpt), r.GetValue(offsetOpt),
-                r.GetValue(verifyOpt), r.GetValue(bulkOpt), r.GetValue(unprotOpt), false, "primary", r.GetValue(bridgeOpt), false, r.GetValue(dryRunOpt)),
-            r.GetValue(jsonOpt), ct));
+                r.GetValue(verifyOpt), r.GetValue(bulkOpt), r.GetValue(unprotOpt), false, "primary",
+                r.GetValue(bridgeOpt), r.GetValue(skipBridgeOpt), r.GetValue(dryRunOpt), r.GetValue(sha256Opt)),
+            r.GetValue(jsonOpt), ct, r));
 
         var flashDumpCmd = new Command("dump", "Read back SPI flash contents to a local file.");
         var fdOut = new Argument<string>("out");
@@ -236,10 +274,12 @@ public static class ModernCli
         flashDumpCmd.Options.Add(offsetOpt);
         flashDumpCmd.Options.Add(lenOpt);
         flashDumpCmd.Options.Add(bridgeOpt);
+        flashDumpCmd.Options.Add(skipBridgeOpt);
         AddConnectionOptions(flashDumpCmd);
         flashDumpCmd.SetAction((r, ct) => EmitAsync<FlashDumpRequest, FlashDumpReceipt>(
-            "flash.dump", new(ReadConn(r), r.GetRequiredValue(fdOut), r.GetValue(offsetOpt), r.GetValue(lenOpt), false, r.GetValue(bridgeOpt)),
-            r.GetValue(jsonOpt), ct));
+            "flash.dump",
+            new(ReadConn(r), r.GetRequiredValue(fdOut), r.GetValue(offsetOpt), r.GetValue(lenOpt), false, r.GetValue(bridgeOpt), r.GetValue(skipBridgeOpt)),
+            r.GetValue(jsonOpt), ct, r));
 
         var flashEraseCmd = new Command("erase", "Erase flash sectors or bulk chip.");
         var eraseLenOpt = new Option<long>("--size") { DefaultValueFactory = _ => 4096, Description = "Byte span to erase." };
@@ -248,19 +288,23 @@ public static class ModernCli
         flashEraseCmd.Options.Add(bulkOpt);
         flashEraseCmd.Options.Add(unprotOpt);
         flashEraseCmd.Options.Add(bridgeOpt);
+        flashEraseCmd.Options.Add(skipBridgeOpt);
         AddConnectionOptions(flashEraseCmd);
         flashEraseCmd.SetAction((r, ct) => EmitAsync<FlashEraseRequest, Unit>(
-            "flash.erase", new(ReadConn(r), r.GetValue(offsetOpt), r.GetValue(eraseLenOpt), r.GetValue(bulkOpt), r.GetValue(unprotOpt), r.GetValue(bridgeOpt)),
-            r.GetValue(jsonOpt), ct));
+            "flash.erase",
+            new(ReadConn(r), r.GetValue(offsetOpt), r.GetValue(eraseLenOpt), r.GetValue(bulkOpt), r.GetValue(unprotOpt), r.GetValue(bridgeOpt), r.GetValue(skipBridgeOpt)),
+            r.GetValue(jsonOpt), ct, r));
 
         var flashProtectCmd = new Command("protect", "Set or clear SPI flash block protection.");
         var enableProtOpt = new Option<bool>("--enable") { Description = "Enable block protection (omit to unprotect)." };
         flashProtectCmd.Options.Add(enableProtOpt);
         flashProtectCmd.Options.Add(bridgeOpt);
+        flashProtectCmd.Options.Add(skipBridgeOpt);
         AddConnectionOptions(flashProtectCmd);
         flashProtectCmd.SetAction((r, ct) => EmitAsync<FlashProtectRequest, Unit>(
-            "flash.protect", new(ReadConn(r), r.GetValue(enableProtOpt), r.GetValue(bridgeOpt)),
-            r.GetValue(jsonOpt), ct));
+            "flash.protect",
+            new(ReadConn(r), r.GetValue(enableProtOpt), r.GetValue(bridgeOpt), r.GetValue(skipBridgeOpt)),
+            r.GetValue(jsonOpt), ct, r));
 
         flashCmd.Subcommands.Add(flashWriteCmd);
         flashCmd.Subcommands.Add(flashDumpCmd);
@@ -271,21 +315,21 @@ public static class ModernCli
         var devCmd = new Command("device", "Target device reset and register/DNA inspection.");
         var devReset = new Command("reset", "Pulse device configuration reset/reload.");
         AddConnectionOptions(devReset);
-        devReset.SetAction((r, ct) => EmitAsync<AdapterConnectionOptions, Unit>("device.reset", ReadConn(r), r.GetValue(jsonOpt), ct));
+        devReset.SetAction((r, ct) => EmitAsync<AdapterConnectionOptions, Unit>("device.reset", ReadConn(r), r.GetValue(jsonOpt), ct, r));
 
         var devDna = new Command("dna", "Read unique Device DNA.");
         AddConnectionOptions(devDna);
-        devDna.SetAction((r, ct) => EmitAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect", new(ReadConn(r), "dna"), r.GetValue(jsonOpt), ct));
+        devDna.SetAction((r, ct) => EmitAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect", new(ReadConn(r), "dna"), r.GetValue(jsonOpt), ct, r));
 
         var devStatus = new Command("status", "Read device status register.");
         AddConnectionOptions(devStatus);
-        devStatus.SetAction((r, ct) => EmitAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect", new(ReadConn(r), "status"), r.GetValue(jsonOpt), ct));
+        devStatus.SetAction((r, ct) => EmitAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect", new(ReadConn(r), "status"), r.GetValue(jsonOpt), ct, r));
 
         var devReg = new Command("register", "Read named device register.");
         var regNameArg = new Argument<string>("name");
         devReg.Arguments.Add(regNameArg);
         AddConnectionOptions(devReg);
-        devReg.SetAction((r, ct) => EmitAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect", new(ReadConn(r), "register", r.GetRequiredValue(regNameArg)), r.GetValue(jsonOpt), ct));
+        devReg.SetAction((r, ct) => EmitAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect", new(ReadConn(r), "register", r.GetRequiredValue(regNameArg)), r.GetValue(jsonOpt), ct, r));
 
         devCmd.Subcommands.Add(devReset);
         devCmd.Subcommands.Add(devDna);
@@ -300,7 +344,7 @@ public static class ModernCli
         svfRun.Options.Add(dryRunOpt);
         AddConnectionOptions(svfRun);
         svfRun.SetAction((r, ct) => EmitAsync<SvfRunRequest, SvfRunReceipt>(
-            "svf.run", new(ReadConn(r), r.GetRequiredValue(svfFile), r.GetValue(dryRunOpt)), r.GetValue(jsonOpt), ct));
+            "svf.run", new(ReadConn(r), r.GetRequiredValue(svfFile), r.GetValue(dryRunOpt)), r.GetValue(jsonOpt), ct, r));
         svfCmd.Subcommands.Add(svfRun);
 
         // bsdl inspect <file>
@@ -309,13 +353,30 @@ public static class ModernCli
         var bsdlFile = new Argument<string>("file");
         bsdlInspect.Arguments.Add(bsdlFile);
         bsdlInspect.Options.Add(jsonOpt);
+        AddLogOptions(bsdlInspect);
         bsdlInspect.SetAction((r, ct) => EmitAsync<BsdlInspectRequest, BsdlDeviceModel>(
-            "bsdl.inspect", new(r.GetRequiredValue(bsdlFile)), r.GetValue(jsonOpt), ct));
+            "bsdl.inspect", new(r.GetRequiredValue(bsdlFile)), r.GetValue(jsonOpt), ct, r));
         bsdlCmd.Subcommands.Add(bsdlInspect);
 
         // json automation
         var jsonCmd = new Command("json", "Execute one JSON command envelope from stdin.");
-        jsonCmd.SetAction(async (_, ct) => await RunJsonBatchAsync(svc, Console.In, stdout, ct).ConfigureAwait(false));
+        AddLogOptions(jsonCmd);
+        jsonCmd.SetAction(async (r, ct) =>
+        {
+            if (!TryApplyLogForge(r, out _, out string? logErr))
+            {
+                await stderr.WriteLineAsync(logErr!).ConfigureAwait(false);
+                return 2;
+            }
+            try
+            {
+                return await RunJsonBatchAsync(svc, stdin, stdout, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                Log.Flush(TimeSpan.FromMilliseconds(250));
+            }
+        });
 
         // mcp stdio server
         var mcpCmd = new Command("mcp", "Run stdio MCP server (read-only unless write flags are enabled).");
@@ -328,25 +389,42 @@ public static class ModernCli
         mcpCmd.Options.Add(simOpt);
         mcpCmd.Options.Add(boardOpt);
         mcpCmd.Options.Add(cableOpt);
+        mcpCmd.Options.Add(partOpt);
         mcpCmd.Options.Add(overlayOpt);
         AddLogOptions(mcpCmd);
         mcpCmd.SetAction(async (r, ct) =>
         {
-            ApplyLogForge(r);
+            if (!TryApplyLogForge(r, out _, out string? logErr))
+            {
+                await stderr.WriteLineAsync(logErr!).ConfigureAwait(false);
+                return 2;
+            }
             var policy = new HostAuthorizationPolicy(
                 AllowVolatileWrite: r.GetValue(enableSramOpt),
                 AllowPersistentWrite: r.GetValue(enableFlashOpt),
                 AllowRawJtag: r.GetValue(enableRawOpt));
-            var mcpService = new ProgrammerService(policy);
-            await McpServerHost.RunStdioAsync(
-                mcpService,
-                defaultSimulate: r.GetValue(simOpt),
-                defaultBoard: r.GetValue(boardOpt),
-                defaultCable: r.GetValue(cableOpt),
-                catalogOverlayPath: r.GetValue(overlayOpt),
-                cancellationToken: ct).ConfigureAwait(false);
-            Log.Flush(TimeSpan.FromMilliseconds(250));
-            return 0;
+            string? overlayPath = r.GetValue(overlayOpt);
+            var mcpService = service ?? new ProgrammerService(
+                policy,
+                workspaceRoot: Environment.CurrentDirectory,
+                allowDumpOverwrite: false,
+                trustedCatalogOverlayPath: overlayPath);
+            try
+            {
+                await McpServerHost.RunStdioAsync(
+                    mcpService,
+                    defaultSimulate: r.GetValue(simOpt),
+                    defaultBoard: r.GetValue(boardOpt),
+                    defaultCable: r.GetValue(cableOpt),
+                    catalogOverlayPath: r.GetValue(overlayOpt),
+                    defaultPart: r.GetValue(partOpt),
+                    cancellationToken: ct).ConfigureAwait(false);
+                return 0;
+            }
+            finally
+            {
+                Log.Flush(TimeSpan.FromMilliseconds(250));
+            }
         });
 
         // interactive TUI
@@ -362,7 +440,11 @@ public static class ModernCli
         AddLogOptions(tuiCmd);
         tuiCmd.SetAction(async (r, ct) =>
         {
-            var logOpts = ApplyLogForge(r);
+            if (!TryApplyLogForge(r, out var logOpts, out string? logErr))
+            {
+                await stderr.WriteLineAsync(logErr!).ConfigureAwait(false);
+                return 2;
+            }
             bool anyWrite = r.GetValue(enableSramOpt) || r.GetValue(enableFlashOpt) || r.GetValue(enableRawOpt);
             var policy = anyWrite
                 ? new HostAuthorizationPolicy(
@@ -386,10 +468,10 @@ public static class ModernCli
             return 0;
         });
 
-        foreach (var c in new Command[] { catalogCmd, usbCmd, doctorCmd, imageCmd, detectCmd, sramCmd, flashCmd, devCmd, svfCmd, bsdlCmd, jsonCmd, mcpCmd, tuiCmd })
+        foreach (var c in new Command[] { catalogCmd, usbCmd, doctorCmd, imageCmd, planCmd, detectCmd, sramCmd, flashCmd, devCmd, svfCmd, bsdlCmd, jsonCmd, mcpCmd, tuiCmd })
             root.Subcommands.Add(c);
 
-        return root.Parse(args).InvokeAsync();
+        return root.Parse(args).InvokeAsync(new InvocationConfiguration { Output = stdout, Error = stderr });
     }
 
     /// <summary>Processes a single JSON request envelope on stdin using <paramref name="service"/>.</summary>
@@ -407,6 +489,16 @@ public static class ModernCli
             return 1;
         }
 
+        async Task<int> ExecAsync<TReq, TRes>(string cmd, JsonElement rootEl, TReq fallback, Func<TReq, TReq>? sanitize = null)
+        {
+            TReq req = rootEl.Deserialize<TReq>(JsonOptions) ?? fallback;
+            if (sanitize is not null)
+                req = sanitize(req);
+            var res = await service.Registry.ExecuteAsync<TReq, TRes>(cmd, req, cancellationToken).ConfigureAwait(false);
+            await stdout.WriteLineAsync(JsonSerializer.Serialize(res, JsonOptions)).ConfigureAwait(false);
+            return res.IsSuccess ? 0 : 1;
+        }
+
         try
         {
             using var doc = JsonDocument.Parse(raw);
@@ -418,40 +510,69 @@ public static class ModernCli
             }
 
             string command = cmdProp.GetString()!;
-            int exit = 0;
+            JsonElement el = doc.RootElement;
             switch (command)
             {
                 case "catalog.list":
-                    var cl = await service.Registry.ExecuteAsync<CatalogListRequest, CatalogListResponse>(command,
-                        doc.RootElement.Deserialize<CatalogListRequest>(JsonOptions) ?? new(), cancellationToken).ConfigureAwait(false);
-                    exit = cl.IsSuccess ? 0 : 1;
-                    await stdout.WriteLineAsync(JsonSerializer.Serialize(cl, JsonOptions)).ConfigureAwait(false);
-                    break;
+                    return await ExecAsync<CatalogListRequest, CatalogListResponse>(command, el, new(),
+                        static r => r with { Kind = r.Kind ?? "all" }).ConfigureAwait(false);
+                case "usb.scan":
+                    return await ExecAsync<UsbScanRequest, UsbDeviceInfo[]>(command, el, new()).ConfigureAwait(false);
+                case "doctor.check":
+                    return await ExecAsync<AdapterConnectionOptions, DoctorReport>(command, el, new()).ConfigureAwait(false);
                 case "image.inspect":
-                    var ii = await service.Registry.ExecuteAsync<ImageInspectRequest, ImageInspectResponse>(command,
-                        doc.RootElement.Deserialize<ImageInspectRequest>(JsonOptions) ?? new(""), cancellationToken).ConfigureAwait(false);
-                    exit = ii.IsSuccess ? 0 : 1;
-                    await stdout.WriteLineAsync(JsonSerializer.Serialize(ii, JsonOptions)).ConfigureAwait(false);
-                    break;
+                    return await ExecAsync<ImageInspectRequest, ImageInspectResponse>(command, el, new(""),
+                        static r => r with { ImagePath = r.ImagePath ?? string.Empty }).ConfigureAwait(false);
+                case "plan.compile":
+                    return await ExecAsync<PlanCompileRequest, ProgrammingPlan>(command, el, new("sram.load", new()),
+                        static r => r with { Operation = r.Operation ?? string.Empty, Connection = r.Connection ?? new AdapterConnectionOptions() }).ConfigureAwait(false);
                 case "chain.detect":
-                    var cd = await service.Registry.ExecuteAsync<DetectRequest, DetectResponse>(command,
-                        doc.RootElement.Deserialize<DetectRequest>(JsonOptions) ?? new(new AdapterConnectionOptions()), cancellationToken).ConfigureAwait(false);
-                    exit = cd.IsSuccess ? 0 : 1;
-                    await stdout.WriteLineAsync(JsonSerializer.Serialize(cd, JsonOptions)).ConfigureAwait(false);
-                    break;
+                    return await ExecAsync<DetectRequest, DetectResponse>(command, el, new(new()),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions() }).ConfigureAwait(false);
                 case "sram.load":
-                    var sl = await service.Registry.ExecuteAsync<SramLoadRequest, SramLoadReceipt>(command,
-                        doc.RootElement.Deserialize<SramLoadRequest>(JsonOptions) ?? new(new AdapterConnectionOptions(), ""), cancellationToken).ConfigureAwait(false);
-                    exit = sl.IsSuccess ? 0 : 1;
-                    await stdout.WriteLineAsync(JsonSerializer.Serialize(sl, JsonOptions)).ConfigureAwait(false);
-                    break;
+                    return await ExecAsync<SramLoadRequest, SramLoadReceipt>(command, el, new(new(), ""),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions(), ImagePath = r.ImagePath ?? string.Empty }).ConfigureAwait(false);
+                case "flash.write":
+                    return await ExecAsync<FlashWriteRequest, FlashWriteReceipt>(command, el, new(new(), ""),
+                        static r => r with
+                        {
+                            Connection = r.Connection ?? new AdapterConnectionOptions(),
+                            ImagePath = r.ImagePath ?? string.Empty,
+                            TargetFlash = r.TargetFlash ?? "primary"
+                        }).ConfigureAwait(false);
+                case "flash.dump":
+                    return await ExecAsync<FlashDumpRequest, FlashDumpReceipt>(command, el, new(new(), ""),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions(), OutputPath = r.OutputPath ?? string.Empty }).ConfigureAwait(false);
+                case "flash.erase":
+                    return await ExecAsync<FlashEraseRequest, Unit>(command, el, new(new()),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions() }).ConfigureAwait(false);
+                case "flash.protect":
+                    return await ExecAsync<FlashProtectRequest, Unit>(command, el, new(new(), false),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions() }).ConfigureAwait(false);
+                case "device.reset":
+                    return await ExecAsync<AdapterConnectionOptions, Unit>(command, el, new()).ConfigureAwait(false);
+                case "device.inspect":
+                    return await ExecAsync<DeviceInspectRequest, DeviceInspectResponse>(command, el, new(new(), "status"),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions(), Aspect = r.Aspect ?? "status" }).ConfigureAwait(false);
+                case "svf.run":
+                    return await ExecAsync<SvfRunRequest, SvfRunReceipt>(command, el, new(new(), ""),
+                        static r => r with { Connection = r.Connection ?? new AdapterConnectionOptions(), SvfPath = r.SvfPath ?? string.Empty }).ConfigureAwait(false);
+                case "bsdl.inspect":
+                    return await ExecAsync<BsdlInspectRequest, BsdlDeviceModel>(command, el, new(""),
+                        static r => r with { BsdlPath = r.BsdlPath ?? string.Empty }).ConfigureAwait(false);
+                case "otp.write":
+                    return await ExecAsync<OtpWriteRequest, Unit>(command, el, new(new(), "", ""),
+                        static r => r with
+                        {
+                            Connection = r.Connection ?? new AdapterConnectionOptions(),
+                            ImagePath = r.ImagePath ?? string.Empty,
+                            ConfirmationToken = r.ConfirmationToken ?? string.Empty
+                        }).ConfigureAwait(false);
                 default:
                     await stdout.WriteLineAsync(JsonSerializer.Serialize(
                         CommandResult<Unit>.Fail(CommandError.Validation("unknown_command", $"Unsupported JSON command '{command}'.")), JsonOptions)).ConfigureAwait(false);
-                    exit = 1;
-                    break;
+                    return 1;
             }
-            return exit;
         }
         catch (JsonException ex)
         {

@@ -8,6 +8,7 @@ namespace FpgaLoader.Formats;
 /// </summary>
 public static class LatticeBitParser
 {
+    private static ReadOnlySpan<byte> EndHeaderMarker => [0x00, 0xFF];
     private static ReadOnlySpan<byte> SyncPreamble => [0xBD, 0xB3];
 
     /// <summary>Parses a Lattice .bit image, extracting comment metadata and verifying the 0xBDB3 sync marker.</summary>
@@ -17,16 +18,12 @@ public static class LatticeBitParser
             return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_lattice_bit",
                 "Missing Lattice .bit 0xFF00 header marker."));
 
-        int endHeader = -1;
-        for (int i = 2; i + 1 < data.Length; i++)
-        {
-            if (data[i] == 0x00 && data[i + 1] == 0xFF)
-            {
-                endHeader = i + 2;
-                break;
-            }
-        }
-        if (endHeader < 0 || endHeader >= data.Length)
+        int endHeaderRel = data[2..].IndexOf(EndHeaderMarker);
+        if (endHeaderRel < 0)
+            return CommandResult<ParsedImage>.Fail(CommandError.Validation("truncated_lattice_header",
+                "Missing Lattice .bit 0x00FF end-of-header marker."));
+        int endHeader = 2 + endHeaderRel + 2;
+        if (endHeader >= data.Length)
             return CommandResult<ParsedImage>.Fail(CommandError.Validation("truncated_lattice_header",
                 "Missing Lattice .bit 0x00FF end-of-header marker."));
 
