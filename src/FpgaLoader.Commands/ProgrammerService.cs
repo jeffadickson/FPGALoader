@@ -12,6 +12,9 @@ using FpgaLoader.Transports.FtdiLegacy;
 using FpgaLoader.Transports.Network;
 using FpgaLoader.Transports.Simulated;
 using FpgaLoader.Transports.Usb;
+using LogForge.StaticLogger;
+using RailwayForge;
+using Unit = FpgaLoader.Abstractions.Commands.Unit;
 
 namespace FpgaLoader.Commands;
 
@@ -220,52 +223,55 @@ public sealed class ProgrammerService
             : $"usb:{cable.Id}:{conn.VendorId ?? cable.VendorId ?? 0:X4}:{conn.ProductId ?? cable.ProductId ?? 0:X4}:{conn.Serial ?? "any"}:{conn.InterfaceChannel ?? cable.DefaultInterface ?? "A"}";
 
         string key = AdapterSessionPool.KeyFor(cable.DriverKind, endpointId);
+        Log.Debug("Resolved adapter endpoint",
+            ("adapter", key),
+            ("cable", cable.Id),
+            ("part", part?.Id ?? "auto"),
+            ("clockHz", (long)effectiveClock));
         return CommandResult<(HardwareCatalog, CableDescriptor, PartDescriptor?, BoardDescriptor?, uint, string)>.Ok(
             (cat, cable, part, board, effectiveClock, key));
     }
 
     private CommandResult<ProgrammingPlan> CompilePlan(PlanCompileRequest req)
     {
-        return ResolveEndpoint(req.Connection).Bind(ep =>
-        {
-            AuthorizationTier tier = req.Operation switch
-            {
-                "sram.load" or "device.reset" => AuthorizationTier.VolatileWrite,
-                "flash.write" or "flash.erase" or "flash.protect" => AuthorizationTier.PersistentWrite,
-                "svf.run" => AuthorizationTier.RawJtag,
-                "otp.write" => AuthorizationTier.IrreversibleFuse,
-                _ => AuthorizationTier.ReadOnly,
-            };
+        Result<(HardwareCatalog Catalog, CableDescriptor Cable, PartDescriptor? Part, BoardDescriptor? Board, uint ClockHz, string AdapterKey), CommandError> rf =
+            ResolveEndpoint(req.Connection);
 
-            ParsedImage? image = null;
-            if (!string.IsNullOrWhiteSpace(req.ImagePath))
+        Result<ProgrammingPlan, CommandError> compiled = rf
+            .Ensure(ep => !(req.Operation == "flash.write" && ep.Board is { HasExternalFlash: false } && !req.ExternalFlash),
+                ep => CommandError.Validation("no_external_flash", $"Board '{ep.Board!.Id}' declares no external flash."))
+            .Ensure(ep => !(req.Operation == "sram.load" && ep.Part is not null && !ep.Part.Capabilities.HasFlag(DeviceCapabilities.SramLoad)),
+                ep => CommandError.Validation("sram_unsupported", $"Part '{ep.Part!.Id}' does not support volatile SRAM loading."))
+            .Bind(ep =>
             {
-                var parsed = ImageFormatRegistry.ParseFile(req.ImagePath, req.FileType);
-                if (parsed.IsFailure) return CommandResult<ProgrammingPlan>.Fail(parsed.Error!);
-                image = parsed.Value!;
-            }
+                AuthorizationTier tier = req.Operation switch
+                {
+                    "sram.load" or "device.reset" => AuthorizationTier.VolatileWrite,
+                    "flash.write" or "flash.erase" or "flash.protect" => AuthorizationTier.PersistentWrite,
+                    "svf.run" => AuthorizationTier.RawJtag,
+                    "otp.write" => AuthorizationTier.IrreversibleFuse,
+                    _ => AuthorizationTier.ReadOnly,
+                };
 
-            if (req.Operation == "flash.write" && ep.Board is { HasExternalFlash: false } && !req.ExternalFlash)
-            {
-                return CommandResult<ProgrammingPlan>.Fail(CommandError.Validation("no_external_flash",
-                    $"Board '{ep.Board.Id}' declares no external flash."));
-            }
+                ParsedImage? image = null;
+                if (!string.IsNullOrWhiteSpace(req.ImagePath))
+                {
+                    var parsed = ImageFormatRegistry.ParseFile(req.ImagePath, req.FileType);
+                    if (parsed.IsFailure)
+                        return new Result<ProgrammingPlan, CommandError>(parsed.Error!);
+                    image = parsed.Value!;
+                }
 
-            if (req.Operation == "sram.load" && ep.Part is not null && !ep.Part.Capabilities.HasFlag(DeviceCapabilities.SramLoad))
-            {
-                return CommandResult<ProgrammingPlan>.Fail(CommandError.Validation("sram_unsupported",
-                    $"Part '{ep.Part.Id}' does not support volatile SRAM loading."));
-            }
+                var qual = ep.Board?.Qualification ?? ep.Part?.Qualification ?? ep.Cable.Qualification;
+                return new Result<ProgrammingPlan, CommandError>(new ProgrammingPlan(
+                    req.Operation, tier, ep.AdapterKey, ep.Cable, ep.Part, ep.Board, ep.ClockHz,
+                    image?.Format.ToString(), image?.TotalBytes, image?.PayloadSha256,
+                    req.Operation.StartsWith("flash.", StringComparison.Ordinal) ? req.FlashOffset : null,
+                    req.Verify, req.BulkErase, qual,
+                    $"Plan [{req.Operation}] via {ep.Cable.Id} @ {ep.ClockHz} Hz ({qual})"));
+            });
 
-            var qual = ep.Board?.Qualification ?? ep.Part?.Qualification ?? ep.Cable.Qualification;
-            var plan = new ProgrammingPlan(
-                req.Operation, tier, ep.AdapterKey, ep.Cable, ep.Part, ep.Board, ep.ClockHz,
-                image?.Format.ToString(), image?.TotalBytes, image?.PayloadSha256,
-                req.Operation.StartsWith("flash.", StringComparison.Ordinal) ? req.FlashOffset : null,
-                req.Verify, req.BulkErase, qual,
-                $"Plan [{req.Operation}] via {ep.Cable.Id} @ {ep.ClockHz} Hz ({qual})");
-            return CommandResult<ProgrammingPlan>.Ok(plan);
-        });
+        return CommandResult<ProgrammingPlan>.FromRailwayResult(compiled);
     }
 
     private async Task<CommandResult<DoctorReport>> DoctorAsync(AdapterConnectionOptions conn, CancellationToken ct)
@@ -856,7 +862,44 @@ public sealed class ProgrammerService
         : ITypedCommand<TRequest, TResponse>
     {
         public CommandDescriptor Descriptor => descriptor;
-        public Task<CommandResult<TResponse>> ExecuteAsync(TRequest request, CancellationToken cancellationToken) =>
-            handler(request, cancellationToken);
+        public async Task<CommandResult<TResponse>> ExecuteAsync(TRequest request, CancellationToken cancellationToken)
+        {
+            using var stage = Log.Stage($"command.{descriptor.Id}",
+                ("command", descriptor.Id),
+                ("tier", descriptor.RequiredTier.ToString()));
+            try
+            {
+                var result = await handler(request, cancellationToken).ConfigureAwait(false);
+                if (result.IsSuccess)
+                {
+                    Log.Success($"Completed {descriptor.Id}", ("command", descriptor.Id));
+                }
+                else
+                {
+                    var err = result.Error!;
+                    if (err.Phase is "validate" or "authorize")
+                    {
+                        Log.Warn($"Rejected {descriptor.Id}: {err.Message}",
+                            ("command", descriptor.Id),
+                            ("code", err.Code),
+                            ("phase", err.Phase));
+                    }
+                    else
+                    {
+                        Log.Error($"Failed {descriptor.Id}: {err.Message}",
+                            ("command", descriptor.Id),
+                            ("code", err.Code),
+                            ("phase", err.Phase ?? "execute"),
+                            ("outcomeUnknown", err.OutcomeUnknown));
+                    }
+                }
+                return result;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, $"Unhandled fault in {descriptor.Id}", ("command", descriptor.Id));
+                throw;
+            }
+        }
     }
 }

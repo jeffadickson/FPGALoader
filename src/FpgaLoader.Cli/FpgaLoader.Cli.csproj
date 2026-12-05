@@ -10,6 +10,8 @@
     <PackageReference Include="System.CommandLine" Version="2.0.14" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj" />
     <ProjectReference Include="..\FpgaLoader.Commands\FpgaLoader.Commands.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Tui\FpgaLoader.Tui.csproj" />
   </ItemGroup>
 </Project>

@@ -6,6 +6,8 @@ using System.Text.Json.Serialization;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
+using RailwayForge;
+using Unit = FpgaLoader.Abstractions.Commands.Unit;
 
 namespace FpgaLoader.Catalog;
 
@@ -218,34 +220,54 @@ public sealed class HardwareCatalog
         return wildcard;
     }
 
-    /// <summary>Validates referential integrity across boards, parts, and cables (FPL-003).</summary>
-    public CommandResult<Unit> ValidateReferentialIntegrity()
+    /// <summary>
+    /// Accumulates all referential-integrity violations across cables, parts, and boards using
+    /// <see cref="ValidationBag{TError}"/> (FPL-003).
+    /// </summary>
+    public Result<IReadOnlyList<CommandError>> ValidateAllIntegrity()
     {
+        var bag = new ValidationBag<CommandError>();
+
         foreach (var cable in cables.Values)
         {
-            if (string.IsNullOrWhiteSpace(cable.Id) || string.IsNullOrWhiteSpace(cable.DriverKind))
-                return CommandResult<Unit>.Fail(CommandError.Validation("invalid_cable", $"Cable '{cable.Id}' is missing required fields."));
-            if (cable.DefaultClockHz > cable.MaxClockHz || cable.MaxClockHz == 0)
-                return CommandResult<Unit>.Fail(CommandError.Validation("invalid_cable_clock", $"Cable '{cable.Id}' has invalid clock bounds."));
+            bag.Check(!string.IsNullOrWhiteSpace(cable.Id) && !string.IsNullOrWhiteSpace(cable.DriverKind),
+                () => CommandError.Validation("invalid_cable", $"Cable '{cable.Id}' is missing required fields."));
+            bag.Check(cable.DefaultClockHz <= cable.MaxClockHz && cable.MaxClockHz > 0,
+                () => CommandError.Validation("invalid_cable_clock", $"Cable '{cable.Id}' has invalid clock bounds."));
         }
 
         foreach (var part in parts.Values)
         {
-            if (string.IsNullOrWhiteSpace(part.Id) || part.IrWidth is < 2 or > 64)
-                return CommandResult<Unit>.Fail(CommandError.Validation("invalid_part", $"Part '{part.Id}' has invalid IR width {part.IrWidth}."));
+            bag.Check(!string.IsNullOrWhiteSpace(part.Id) && part.IrWidth is >= 2 and <= 64,
+                () => CommandError.Validation("invalid_part", $"Part '{part.Id}' has invalid IR width {part.IrWidth}."));
         }
 
         foreach (var board in boards.Values)
         {
-            if (!string.IsNullOrWhiteSpace(board.PartId) && !parts.ContainsKey(board.PartId))
-                return CommandResult<Unit>.Fail(CommandError.Validation("missing_board_part",
-                    $"Board '{board.Id}' references unknown part '{board.PartId}'."));
-            if (!string.IsNullOrWhiteSpace(board.CableId) && !cables.ContainsKey(board.CableId))
-                return CommandResult<Unit>.Fail(CommandError.Validation("missing_board_cable",
-                    $"Board '{board.Id}' references unknown cable '{board.CableId}'."));
+            if (!string.IsNullOrWhiteSpace(board.PartId))
+            {
+                bag.Check(parts.ContainsKey(board.PartId),
+                    () => CommandError.Validation("missing_board_part",
+                        $"Board '{board.Id}' references unknown part '{board.PartId}'."));
+            }
+            if (!string.IsNullOrWhiteSpace(board.CableId))
+            {
+                bag.Check(cables.ContainsKey(board.CableId),
+                    () => CommandError.Validation("missing_board_cable",
+                        $"Board '{board.Id}' references unknown cable '{board.CableId}'."));
+            }
         }
 
-        return CommandResult<Unit>.Ok(Unit.Value);
+        return bag.Build();
+    }
+
+    /// <summary>Validates referential integrity across boards, parts, and cables (FPL-003).</summary>
+    public CommandResult<Unit> ValidateReferentialIntegrity()
+    {
+        var all = ValidateAllIntegrity();
+        return all.TryGetError(out var errors)
+            ? CommandResult<Unit>.Fail(errors[0])
+            : CommandResult<Unit>.Ok(Unit.Value);
     }
 
     /// <summary>Applies a runtime JSON overlay document and validates referential integrity.</summary>

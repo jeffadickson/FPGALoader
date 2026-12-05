@@ -88,11 +88,13 @@ and a deterministic fault-injectable simulated transport behind shared contracts
 [REQUIREMENT]
 UID: FPL-009
 STATUS: Draft
-TITLE: Dual CLI and stdio MCP parity with server-owned security
+TITLE: Dual CLI, TUI, and stdio MCP parity with server-owned security
 STATEMENT: >>>
-Both the modern CLI and openFPGALoader-compatible flag CLI shall translate onto
-identical command requests, and the stdio MCP server shall enforce startup
-write-authorization policies without accepting arbitrary native paths or raw code.
+Modern CLI, openFPGALoader-compatible flag CLI, and interactive Truecolor ANSI
+TUI shall translate onto identical CommandRegistry requests. The stdio MCP
+server shall enforce startup write-authorization policies without accepting
+arbitrary native paths or raw code, and LogForge telemetry shall never pollute
+stdout JSON or MCP responses.
 <<<
 
 [REQUIREMENT]

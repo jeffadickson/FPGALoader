@@ -15,8 +15,11 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
+    <ProjectReference Include="..\..\src\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Commands\FpgaLoader.Commands.csproj" />
+    <ProjectReference Include="..\..\src\FpgaLoader.Tui\FpgaLoader.Tui.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Cli\FpgaLoader.Cli.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Cli.Compat\FpgaLoader.Cli.Compat.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Transports.Simulated\FpgaLoader.Transports.Simulated.csproj" />

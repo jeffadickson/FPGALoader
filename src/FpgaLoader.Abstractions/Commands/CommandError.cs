@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using RailwayForge;
 
 namespace FpgaLoader.Abstractions.Commands;
 
@@ -15,7 +16,7 @@ public sealed record RecoveryReport(
     long? LastConfirmedOffset,
     string Guidance);
 
-/// <summary>Structured error returned by every failed command stage.</summary>
+/// <summary>Structured error returned by every failed command stage, implementing <see cref="IForgeError"/>.</summary>
 /// <param name="Code">Stable machine-readable error code.</param>
 /// <param name="Message">Actionable human-readable diagnostic.</param>
 /// <param name="Phase">Pipeline phase in which the error occurred (validate, authorize, plan, acquire, execute, reconcile).</param>
@@ -27,6 +28,7 @@ public sealed record CommandError(
     string? Phase = null,
     bool OutcomeUnknown = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RecoveryReport? Recovery = null)
+    : IForgeError
 {
     /// <summary>Creates a validation-phase error.</summary>
     public static CommandError Validation(string code, string message) =>

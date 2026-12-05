@@ -1,4 +1,9 @@
 <Solution>
+  <Folder Name="/external/">
+    <Project Path="external/RailwayForge/src/RailwayForge/RailwayForge.csproj" />
+    <Project Path="external/RailwayForge/src/RailwayForge.Analyzers/RailwayForge.Analyzers.csproj" />
+    <Project Path="external/LogForge/src/LogForge.StaticLogger/LogForge.StaticLogger.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/FpgaLoader.Abstractions/FpgaLoader.Abstractions.csproj" />
     <Project Path="src/FpgaLoader.Catalog/FpgaLoader.Catalog.csproj" />
@@ -11,6 +16,7 @@
     <Project Path="src/FpgaLoader.Transports.Simulated/FpgaLoader.Transports.Simulated.csproj" />
     <Project Path="src/FpgaLoader.Devices/FpgaLoader.Devices.csproj" />
     <Project Path="src/FpgaLoader.Commands/FpgaLoader.Commands.csproj" />
+    <Project Path="src/FpgaLoader.Tui/FpgaLoader.Tui.csproj" />
     <Project Path="src/FpgaLoader.Cli/FpgaLoader.Cli.csproj" />
     <Project Path="src/FpgaLoader.Cli.Compat/FpgaLoader.Cli.Compat.csproj" />
   </Folder>

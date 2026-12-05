@@ -2,4 +2,10 @@
   <PropertyGroup>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\external\RailwayForge\src\RailwayForge\RailwayForge.csproj" />
+    <ProjectReference Include="..\..\external\RailwayForge\src\RailwayForge.Analyzers\RailwayForge.Analyzers.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
+  </ItemGroup>
 </Project>

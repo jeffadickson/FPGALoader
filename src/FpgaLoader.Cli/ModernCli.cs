@@ -6,6 +6,8 @@ using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Commands;
 using FpgaLoader.Formats;
+using FpgaLoader.Tui;
+using LogForge.StaticLogger;
 
 namespace FpgaLoader.Cli;
 
@@ -50,11 +52,37 @@ public static class ModernCli
         var xvcOpt = new Option<bool>("--xvc") { Description = "Connect via Xilinx Virtual Cable TCP." };
         var ipOpt = new Option<string?>("--ip") { Description = "Remote XVC/RBB host IP." };
         var portOpt = new Option<int?>("--port") { Description = "Remote XVC/RBB TCP port." };
+        var logLevelOpt = new Option<string?>("--log-level") { Description = "LogForge minimum level (trace, debug, info, warn, error, fatal, off)." };
+        var logFileOpt = new Option<string?>("--log-file") { Description = "Write LogForge NDJSON records to rotating file." };
+        var logTcpOpt = new Option<string?>("--log-tcp") { Description = "Stream LogForge NDJSON telemetry to host:port over TCP." };
+        var logUdpOpt = new Option<string?>("--log-udp") { Description = "Stream LogForge NDJSON telemetry to host:port over UDP." };
+        var logFilterOpt = new Option<string?>("--log-filter") { Description = "LogForge EnvFilter specification." };
+
+        void AddLogOptions(Command c)
+        {
+            foreach (Option o in new Option[] { logLevelOpt, logFileOpt, logTcpOpt, logUdpOpt, logFilterOpt })
+                c.Options.Add(o);
+        }
 
         void AddConnectionOptions(Command c)
         {
             foreach (Option o in new Option[] { jsonOpt, boardOpt, cableOpt, partOpt, freqOpt, serialOpt, chanOpt, legacyOpt, indexOpt, miscOpt, simOpt, traceOpt, overlayOpt, xvcOpt, ipOpt, portOpt })
                 c.Options.Add(o);
+            AddLogOptions(c);
+        }
+
+        void ApplyLogForge(ParseResult r)
+        {
+            string? lvlRaw = r.GetValue(logLevelOpt);
+            string? file = r.GetValue(logFileOpt);
+            string? tcp = r.GetValue(logTcpOpt);
+            string? udp = r.GetValue(logUdpOpt);
+            string? filter = r.GetValue(logFilterOpt);
+            if (lvlRaw is null && file is null && tcp is null && udp is null && filter is null)
+                return;
+
+            _ = LogForgeTelemetry.TryParseLevel(lvlRaw, out var lvl);
+            LogForgeTelemetry.ConfigureHost(new LogForgeOptions(lvl, file, tcp, udp, filter, EnableBacktrace: lvl <= StaticLogLevel.Debug));
         }
 
         AdapterConnectionOptions ReadConn(ParseResult r) => new(
@@ -74,23 +102,32 @@ public static class ModernCli
             RemoteIp: r.GetValue(ipOpt),
             RemotePort: r.GetValue(portOpt));
 
-        async Task<int> EmitAsync<TReq, TRes>(string cmdId, TReq req, bool asJson, CancellationToken ct)
+        async Task<int> EmitAsync<TReq, TRes>(string cmdId, TReq req, bool asJson, CancellationToken ct, ParseResult? parseResult = null)
         {
-            var res = await svc.Registry.ExecuteAsync<TReq, TRes>(cmdId, req, ct).ConfigureAwait(false);
-            if (asJson)
+            if (parseResult is not null)
+                ApplyLogForge(parseResult);
+            try
             {
-                await stdout.WriteLineAsync(JsonSerializer.Serialize(res, JsonOptions)).ConfigureAwait(false);
-                return res.IsSuccess ? 0 : 1;
+                var res = await svc.Registry.ExecuteAsync<TReq, TRes>(cmdId, req, ct).ConfigureAwait(false);
+                if (asJson)
+                {
+                    await stdout.WriteLineAsync(JsonSerializer.Serialize(res, JsonOptions)).ConfigureAwait(false);
+                    return res.IsSuccess ? 0 : 1;
+                }
+                if (res.IsFailure)
+                {
+                    await stderr.WriteLineAsync($"[{res.Error!.Code}] ({res.Error.Phase ?? "error"}): {res.Error.Message}").ConfigureAwait(false);
+                    if (res.Error.OutcomeUnknown && res.Error.Recovery is not null)
+                        await stderr.WriteLineAsync($"OutcomeUnknown recovery: {res.Error.Recovery.Guidance}").ConfigureAwait(false);
+                    return 1;
+                }
+                await stdout.WriteLineAsync(JsonSerializer.Serialize(res.Value, JsonOptions)).ConfigureAwait(false);
+                return 0;
             }
-            if (res.IsFailure)
+            finally
             {
-                await stderr.WriteLineAsync($"[{res.Error!.Code}] ({res.Error.Phase ?? "error"}): {res.Error.Message}").ConfigureAwait(false);
-                if (res.Error.OutcomeUnknown && res.Error.Recovery is not null)
-                    await stderr.WriteLineAsync($"OutcomeUnknown recovery: {res.Error.Recovery.Guidance}").ConfigureAwait(false);
-                return 1;
+                Log.Flush(TimeSpan.FromMilliseconds(250));
             }
-            await stdout.WriteLineAsync(JsonSerializer.Serialize(res.Value, JsonOptions)).ConfigureAwait(false);
-            return 0;
         }
 
         // catalog [boards|cables|fpgas|all]
@@ -136,7 +173,7 @@ public static class ModernCli
         detectCmd.Options.Add(withFlashOpt);
         AddConnectionOptions(detectCmd);
         detectCmd.SetAction((r, ct) => EmitAsync<DetectRequest, DetectResponse>(
-            "chain.detect", new(ReadConn(r), r.GetValue(withFlashOpt)), r.GetValue(jsonOpt), ct));
+            "chain.detect", new(ReadConn(r), r.GetValue(withFlashOpt)), r.GetValue(jsonOpt), ct, r));
 
         // sram load <file>
         var sramCmd = new Command("sram", "Volatile SRAM programming.");
@@ -276,8 +313,10 @@ public static class ModernCli
         mcpCmd.Options.Add(boardOpt);
         mcpCmd.Options.Add(cableOpt);
         mcpCmd.Options.Add(overlayOpt);
+        AddLogOptions(mcpCmd);
         mcpCmd.SetAction(async (r, ct) =>
         {
+            ApplyLogForge(r);
             var policy = new HostAuthorizationPolicy(
                 AllowVolatileWrite: r.GetValue(enableSramOpt),
                 AllowPersistentWrite: r.GetValue(enableFlashOpt),
@@ -290,10 +329,45 @@ public static class ModernCli
                 defaultCable: r.GetValue(cableOpt),
                 catalogOverlayPath: r.GetValue(overlayOpt),
                 cancellationToken: ct).ConfigureAwait(false);
+            Log.Flush(TimeSpan.FromMilliseconds(250));
             return 0;
         });
 
-        foreach (var c in new Command[] { catalogCmd, usbCmd, doctorCmd, imageCmd, detectCmd, sramCmd, flashCmd, devCmd, svfCmd, bsdlCmd, jsonCmd, mcpCmd })
+        // interactive TUI
+        var tuiCmd = new Command("tui", "Launch interactive Truecolor ANSI TUI workbench.");
+        tuiCmd.Options.Add(enableSramOpt);
+        tuiCmd.Options.Add(enableFlashOpt);
+        tuiCmd.Options.Add(enableRawOpt);
+        tuiCmd.Options.Add(simOpt);
+        tuiCmd.Options.Add(boardOpt);
+        tuiCmd.Options.Add(cableOpt);
+        tuiCmd.Options.Add(partOpt);
+        tuiCmd.Options.Add(overlayOpt);
+        AddLogOptions(tuiCmd);
+        tuiCmd.SetAction(async (r, ct) =>
+        {
+            ApplyLogForge(r);
+            bool anyWrite = r.GetValue(enableSramOpt) || r.GetValue(enableFlashOpt) || r.GetValue(enableRawOpt);
+            var policy = anyWrite
+                ? new HostAuthorizationPolicy(
+                    AllowVolatileWrite: r.GetValue(enableSramOpt),
+                    AllowPersistentWrite: r.GetValue(enableFlashOpt),
+                    AllowRawJtag: r.GetValue(enableRawOpt))
+                : HostAuthorizationPolicy.InteractiveCli;
+            var tuiService = service ?? new ProgrammerService(policy);
+            var initialState = new FpgaTuiState
+            {
+                SelectedBoardId = r.GetValue(boardOpt) ?? "tangprimer20k",
+                SelectedCableId = r.GetValue(cableOpt),
+                SelectedPartId = r.GetValue(partOpt),
+                Simulate = r.GetValue(simOpt) || service is null && r.GetValue(boardOpt) is null,
+            };
+            await FpgaTuiApp.RunAsync(tuiService, policy, initialState, r.GetValue(overlayOpt), ct).ConfigureAwait(false);
+            Log.Flush(TimeSpan.FromMilliseconds(250));
+            return 0;
+        });
+
+        foreach (var c in new Command[] { catalogCmd, usbCmd, doctorCmd, imageCmd, detectCmd, sramCmd, flashCmd, devCmd, svfCmd, bsdlCmd, jsonCmd, mcpCmd, tuiCmd })
             root.Subcommands.Add(c);
 
         return root.Parse(args).InvokeAsync();

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
+    <ProjectReference Include="..\FpgaLoader.Commands\FpgaLoader.Commands.csproj" />
+  </ItemGroup>
+</Project>
