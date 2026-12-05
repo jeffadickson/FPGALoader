@@ -49,7 +49,7 @@ public static class XilinxBitParser
                 return CommandResult<ParsedImage>.Fail(CommandError.Validation("truncated_xilinx_bit", $"Truncated TLV length for key '{key}'."));
             ushort fieldLen = BinaryPrimitives.ReadUInt16BigEndian(data.Slice(pos, 2));
             pos += 2;
-            if (pos + fieldLen > data.Length)
+            if ((long)pos + fieldLen > data.Length)
                 return CommandResult<ParsedImage>.Fail(CommandError.Validation("truncated_xilinx_bit", $"Truncated TLV value for key '{key}'."));
 
             string text = Encoding.ASCII.GetString(data.Slice(pos, fieldLen)).TrimEnd('\0');

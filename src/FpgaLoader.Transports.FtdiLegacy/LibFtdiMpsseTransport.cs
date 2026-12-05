@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
+using System.Text;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Transports;
@@ -10,28 +12,78 @@ namespace FpgaLoader.Transports.FtdiLegacy;
 /// <summary>Optional <c>libftdi</c> MPSSE transport backend for A/B differential parity against <c>libusb-1.0</c>.</summary>
 public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
 {
-    private readonly nint libraryHandle;
-    private readonly nint ftdiCtx;
-    private readonly FtdiNewDelegate ftdiNew;
-    private readonly FtdiSetInterfaceDelegate ftdiSetInterface;
-    private readonly FtdiOpenDescDelegate ftdiOpenDesc;
-    private readonly FtdiSetLatencyDelegate ftdiSetLatency;
-    private readonly FtdiSetBitmodeDelegate ftdiSetBitmode;
-    private readonly FtdiWriteDataDelegate ftdiWriteData;
-    private readonly FtdiReadDataDelegate ftdiReadData;
-    private readonly FtdiCloseDelegate ftdiClose;
-    private readonly FtdiFreeDelegate ftdiFree;
-    private bool disposed;
+    private nint libraryHandle;
+    private nint ftdiCtx;
+    private readonly NativeExports exports;
+    private int disposed;
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate nint FtdiNewDelegate();
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int FtdiSetInterfaceDelegate(nint ctx, int iface);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int FtdiOpenDescDelegate(nint ctx, ushort vid, ushort pid, [MarshalAs(UnmanagedType.LPStr)] string? desc, [MarshalAs(UnmanagedType.LPStr)] string? serial);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int FtdiSetLatencyDelegate(nint ctx, byte latency);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int FtdiSetBitmodeDelegate(nint ctx, byte bitmask, byte mode);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private unsafe delegate int FtdiWriteDataDelegate(nint ctx, byte* buf, int size);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private unsafe delegate int FtdiReadDataDelegate(nint ctx, byte* buf, int size);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate int FtdiCloseDelegate(nint ctx);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void FtdiFreeDelegate(nint ctx);
+    private readonly unsafe struct NativeExports(
+        delegate* unmanaged[Cdecl]<nint> ftdiNew,
+        delegate* unmanaged[Cdecl]<nint, int, int> ftdiSetInterface,
+        delegate* unmanaged[Cdecl]<nint, int, int, byte*, byte*, int> ftdiOpenDesc,
+        delegate* unmanaged[Cdecl]<nint, byte, int> ftdiSetLatency,
+        delegate* unmanaged[Cdecl]<nint, byte, byte, int> ftdiSetBitmode,
+        delegate* unmanaged[Cdecl]<nint, int> ftdiPurge,
+        delegate* unmanaged[Cdecl]<nint, byte*, int, int> ftdiWriteData,
+        delegate* unmanaged[Cdecl]<nint, byte*, int, int> ftdiReadData,
+        delegate* unmanaged[Cdecl]<nint, int> ftdiClose,
+        delegate* unmanaged[Cdecl]<nint, void> ftdiFree)
+    {
+        public readonly delegate* unmanaged[Cdecl]<nint> FtdiNew = ftdiNew;
+        public readonly delegate* unmanaged[Cdecl]<nint, int, int> FtdiSetInterface = ftdiSetInterface;
+        public readonly delegate* unmanaged[Cdecl]<nint, int, int, byte*, byte*, int> FtdiOpenDesc = ftdiOpenDesc;
+        public readonly delegate* unmanaged[Cdecl]<nint, byte, int> FtdiSetLatency = ftdiSetLatency;
+        public readonly delegate* unmanaged[Cdecl]<nint, byte, byte, int> FtdiSetBitmode = ftdiSetBitmode;
+        public readonly delegate* unmanaged[Cdecl]<nint, int> FtdiPurge = ftdiPurge;
+        public readonly delegate* unmanaged[Cdecl]<nint, byte*, int, int> FtdiWriteData = ftdiWriteData;
+        public readonly delegate* unmanaged[Cdecl]<nint, byte*, int, int> FtdiReadData = ftdiReadData;
+        public readonly delegate* unmanaged[Cdecl]<nint, int> FtdiClose = ftdiClose;
+        public readonly delegate* unmanaged[Cdecl]<nint, void> FtdiFree = ftdiFree;
+
+        public static NativeExports Load(nint handle)
+        {
+            delegate* unmanaged[Cdecl]<nint, int> purge = null;
+            if (NativeLibrary.TryGetExport(handle, "ftdi_tcioflush", out nint purgePtr) ||
+                NativeLibrary.TryGetExport(handle, "ftdi_usb_purge_buffers", out purgePtr))
+            {
+                purge = (delegate* unmanaged[Cdecl]<nint, int>)purgePtr;
+            }
+
+            return new NativeExports(
+                (delegate* unmanaged[Cdecl]<nint>)NativeLibrary.GetExport(handle, "ftdi_new"),
+                (delegate* unmanaged[Cdecl]<nint, int, int>)NativeLibrary.GetExport(handle, "ftdi_set_interface"),
+                (delegate* unmanaged[Cdecl]<nint, int, int, byte*, byte*, int>)NativeLibrary.GetExport(handle, "ftdi_usb_open_desc"),
+                (delegate* unmanaged[Cdecl]<nint, byte, int>)NativeLibrary.GetExport(handle, "ftdi_set_latency_timer"),
+                (delegate* unmanaged[Cdecl]<nint, byte, byte, int>)NativeLibrary.GetExport(handle, "ftdi_set_bitmode"),
+                purge,
+                (delegate* unmanaged[Cdecl]<nint, byte*, int, int>)NativeLibrary.GetExport(handle, "ftdi_write_data"),
+                (delegate* unmanaged[Cdecl]<nint, byte*, int, int>)NativeLibrary.GetExport(handle, "ftdi_read_data"),
+                (delegate* unmanaged[Cdecl]<nint, int>)NativeLibrary.GetExport(handle, "ftdi_usb_close"),
+                (delegate* unmanaged[Cdecl]<nint, void>)NativeLibrary.GetExport(handle, "ftdi_free"));
+        }
+    }
+
+    private static unsafe int OpenWithUtf8Serial(NativeExports exports, nint ctx, ushort vid, ushort pid, string? serial)
+    {
+        if (string.IsNullOrEmpty(serial))
+            return exports.FtdiOpenDesc(ctx, vid, pid, null, null);
+
+        int maxBytes = Encoding.UTF8.GetMaxByteCount(serial.Length) + 1;
+        byte[]? rented = maxBytes > 256 ? ArrayPool<byte>.Shared.Rent(maxBytes) : null;
+        try
+        {
+            Span<byte> buf = rented is not null ? rented : stackalloc byte[256];
+            int len = Encoding.UTF8.GetBytes(serial, buf);
+            buf[len] = 0;
+            fixed (byte* pSerial = buf)
+                return exports.FtdiOpenDesc(ctx, vid, pid, null, pSerial);
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
 
     /// <inheritdoc />
     public AdapterCapabilities Capabilities { get; }
@@ -39,27 +91,19 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public TapState CurrentState { get; private set; } = TapState.TestLogicReset;
 
-    private LibFtdiMpsseTransport(nint libraryHandle, nint ftdiCtx, string adapterName)
+    private LibFtdiMpsseTransport(nint libraryHandle, nint ftdiCtx, NativeExports exports, string adapterName)
     {
         this.libraryHandle = libraryHandle;
         this.ftdiCtx = ftdiCtx;
-        ftdiNew = LoadExport<FtdiNewDelegate>("ftdi_new");
-        ftdiSetInterface = LoadExport<FtdiSetInterfaceDelegate>("ftdi_set_interface");
-        ftdiOpenDesc = LoadExport<FtdiOpenDescDelegate>("ftdi_usb_open_desc");
-        ftdiSetLatency = LoadExport<FtdiSetLatencyDelegate>("ftdi_set_latency_timer");
-        ftdiSetBitmode = LoadExport<FtdiSetBitmodeDelegate>("ftdi_set_bitmode");
-        ftdiWriteData = LoadExport<FtdiWriteDataDelegate>("ftdi_write_data");
-        ftdiReadData = LoadExport<FtdiReadDataDelegate>("ftdi_read_data");
-        ftdiClose = LoadExport<FtdiCloseDelegate>("ftdi_usb_close");
-        ftdiFree = LoadExport<FtdiFreeDelegate>("ftdi_free");
+        this.exports = exports;
         Capabilities = new AdapterCapabilities(adapterName, "libftdi-mpsse", true, false, false, true, 1_000, 30_000_000, QualificationLevel.ModelVerified);
     }
 
-    private T LoadExport<T>(string symbol) where T : Delegate =>
-        Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(libraryHandle, symbol));
+    /// <summary>Finalizer ensuring native <c>libftdi</c> context and library handle are released.</summary>
+    ~LibFtdiMpsseTransport() => ReleaseNativeResources(closeUsb: false);
 
     /// <summary>Attempts to load the specified <c>libftdi</c> shared library and open an FTDI MPSSE channel.</summary>
-    public static CommandResult<LibFtdiMpsseTransport> Open(
+    public static unsafe CommandResult<LibFtdiMpsseTransport> Open(
         string libraryPath,
         ushort vid = 0x0403,
         ushort pid = 0x6010,
@@ -69,32 +113,51 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
     {
         if (string.IsNullOrWhiteSpace(libraryPath))
             return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Validation("missing_libftdi_path", "Path to libftdi shared library is required."));
+        if (clockHz == 0)
+            return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Validation("invalid_clock", "Clock frequency must be positive."));
 
         nint lib = 0;
+        nint ctx = 0;
+        bool opened = false;
+        LibFtdiMpsseTransport? instance = null;
         try
         {
             lib = NativeLibrary.Load(libraryPath);
-            var temp = new LibFtdiMpsseTransport(lib, 0, $"libftdi:{vid:X4}:{pid:X4}");
-            nint ctx = temp.ftdiNew();
+            var exports = NativeExports.Load(lib);
+            ctx = exports.FtdiNew();
             if (ctx == 0)
             {
                 NativeLibrary.Free(lib);
                 return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Execution("ftdi_new_failed", "ftdi_new returned null."));
             }
 
-            var instance = new LibFtdiMpsseTransport(lib, ctx, $"libftdi:{vid:X4}:{pid:X4}");
-            if (instance.ftdiSetInterface(ctx, ftdiInterface) < 0 ||
-                instance.ftdiOpenDesc(ctx, vid, pid, null, serial) < 0)
+            if (exports.FtdiSetInterface(ctx, ftdiInterface) < 0 ||
+                OpenWithUtf8Serial(exports, ctx, vid, pid, serial) < 0)
             {
-                instance.ftdiFree(ctx);
+                exports.FtdiFree(ctx);
                 NativeLibrary.Free(lib);
                 return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Execution("ftdi_open_failed",
                     $"Failed to open FTDI {vid:X4}:{pid:X4} interface {ftdiInterface} via '{libraryPath}'."));
             }
+            opened = true;
 
-            _ = instance.ftdiSetLatency(ctx, 1);
-            _ = instance.ftdiSetBitmode(ctx, 0x00, 0x00);
-            _ = instance.ftdiSetBitmode(ctx, 0x0B, 0x02);
+            instance = new LibFtdiMpsseTransport(lib, ctx, exports, $"libftdi:{vid:X4}:{pid:X4}");
+            if (exports.FtdiSetLatency(ctx, 1) < 0)
+            {
+                instance.DisposeSync();
+                return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Execution("ftdi_latency_failed", "ftdi_set_latency_timer failed."));
+            }
+            if (exports.FtdiSetBitmode(ctx, 0x00, 0x00) < 0 || exports.FtdiSetBitmode(ctx, 0x0B, 0x02) < 0)
+            {
+                instance.DisposeSync();
+                return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Execution("ftdi_bitmode_failed", "ftdi_set_bitmode failed configuring MPSSE."));
+            }
+            if (exports.FtdiPurge != null && exports.FtdiPurge(ctx) < 0)
+            {
+                instance.DisposeSync();
+                return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Execution("ftdi_purge_failed", "Failed to purge libftdi RX/TX buffers."));
+            }
+
             var (div, _) = FtdiMpsseCodec.ComputeDivisor(clockHz);
             byte[] init = FtdiMpsseCodec.BuildInitSequence(div, divideBy5: false);
             var wr = instance.WriteAll(init, CancellationToken.None);
@@ -112,17 +175,47 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
             return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Execution("libftdi_load_failed",
                 $"Failed to load libftdi from '{libraryPath}': {ex.Message}"));
         }
+        catch
+        {
+            if (instance is not null)
+            {
+                instance.DisposeSync();
+            }
+            else if (ctx != 0)
+            {
+                try
+                {
+                    var cleanupExports = NativeExports.Load(lib);
+                    if (opened) _ = cleanupExports.FtdiClose(ctx);
+                    cleanupExports.FtdiFree(ctx);
+                }
+                catch { /* best effort cleanup before rethrow */ }
+                if (lib != 0) NativeLibrary.Free(lib);
+            }
+            else if (lib != 0)
+            {
+                NativeLibrary.Free(lib);
+            }
+            throw;
+        }
     }
 
     private unsafe CommandResult<Unit> WriteAll(ReadOnlySpan<byte> data, CancellationToken ct)
     {
+        if (Volatile.Read(ref disposed) != 0)
+            return CommandResult<Unit>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed."));
+
         fixed (byte* ptr = data)
         {
             int sent = 0;
             while (sent < data.Length)
             {
                 ct.ThrowIfCancellationRequested();
-                int rc = ftdiWriteData(ftdiCtx, ptr + sent, data.Length - sent);
+                nint ctx = Volatile.Read(ref ftdiCtx);
+                if (ctx == 0)
+                    return CommandResult<Unit>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed."));
+                int rc = exports.FtdiWriteData(ctx, ptr + sent, data.Length - sent);
+                GC.KeepAlive(this);
                 if (rc <= 0)
                     return CommandResult<Unit>.Fail(CommandError.Execution("libftdi_write_failed", $"ftdi_write_data returned {rc}."));
                 sent += rc;
@@ -133,6 +226,9 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
 
     private unsafe CommandResult<byte[]> ReadExact(int length, CancellationToken ct)
     {
+        if (Volatile.Read(ref disposed) != 0)
+            return CommandResult<byte[]>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed."));
+
         byte[] dst = new byte[length];
         int read = 0;
         int idlePolls = 0;
@@ -141,7 +237,11 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
             while (read < length)
             {
                 ct.ThrowIfCancellationRequested();
-                int rc = ftdiReadData(ftdiCtx, ptr + read, length - read);
+                nint ctx = Volatile.Read(ref ftdiCtx);
+                if (ctx == 0)
+                    return CommandResult<byte[]>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed."));
+                int rc = exports.FtdiReadData(ctx, ptr + read, length - read);
+                GC.KeepAlive(this);
                 if (rc < 0)
                     return CommandResult<byte[]>.Fail(CommandError.Execution("libftdi_read_failed", $"ftdi_read_data returned {rc}."));
                 if (rc == 0)
@@ -161,8 +261,19 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref disposed) != 0)
+            return ValueTask.FromResult(CommandResult<uint>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed.")));
+        if (requestedHz == 0)
+            return ValueTask.FromResult(CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "Clock frequency must be positive.")));
+
         var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
-        var wr = WriteAll([0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)], cancellationToken);
+        Span<byte> cmd = stackalloc byte[4];
+        cmd[0] = 0x8A;
+        cmd[1] = 0x86;
+        cmd[2] = (byte)(div & 0xFF);
+        cmd[3] = (byte)(div >> 8);
+        var wr = WriteAll(cmd, cancellationToken);
         return ValueTask.FromResult(wr.IsFailure ? CommandResult<uint>.Fail(wr.Error!) : CommandResult<uint>.Ok(actual));
     }
 
@@ -179,6 +290,10 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref disposed) != 0)
+            return ValueTask.FromResult(CommandResult<JtagBatchResult>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed.")));
+
         var (commands, expectedRx) = FtdiMpsseCodec.EncodeBatch(batch);
         if (commands.Length > 0)
         {
@@ -227,17 +342,28 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
         return ValueTask.FromResult(CommandResult<JtagBatchResult>.Ok(new JtagBatchResult(dst)));
     }
 
+    private unsafe void ReleaseNativeResources(bool closeUsb)
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
+
+        nint ctx = Interlocked.Exchange(ref ftdiCtx, 0);
+        if (ctx != 0)
+        {
+            if (closeUsb)
+                _ = exports.FtdiClose(ctx);
+            exports.FtdiFree(ctx);
+        }
+
+        nint lib = Interlocked.Exchange(ref libraryHandle, 0);
+        if (lib != 0)
+            NativeLibrary.Free(lib);
+    }
+
     private void DisposeSync()
     {
-        if (disposed) return;
-        disposed = true;
-        if (ftdiCtx != 0)
-        {
-            _ = ftdiClose(ftdiCtx);
-            ftdiFree(ftdiCtx);
-        }
-        if (libraryHandle != 0)
-            NativeLibrary.Free(libraryHandle);
+        ReleaseNativeResources(closeUsb: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <inheritdoc />

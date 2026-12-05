@@ -16,77 +16,93 @@ public static class GowinFsParser
     /// <summary>Parses a Gowin .fs ASCII binary image into MSB-first configuration bytes and verifies CRC-16.</summary>
     public static CommandResult<ParsedImage> Parse(ReadOnlySpan<byte> rawBytes)
     {
-        string text = Encoding.ASCII.GetString(rawBytes);
-        using var reader = new StringReader(text);
-
         var metadata = new Dictionary<string, string>(StringComparer.Ordinal);
-        var wireBytes = new List<byte>();
+        var wireBytes = new List<byte>(Math.Clamp(rawBytes.Length >> 3, 256, 4 * 1024 * 1024));
         int commentLines = 0;
         bool seenData = false;
         uint? embeddedId = null;
 
-        string? line;
+        int pos = 0;
         int lineNum = 0;
-        Span<byte> stackScratch = stackalloc byte[256];
-        while ((line = reader.ReadLine()) is not null)
+        byte[]? rented = null;
+        try
         {
-            lineNum++;
-            string trimmed = line.Trim();
-            if (trimmed.Length == 0)
-                continue;
-
-            if (trimmed.StartsWith("//", StringComparison.Ordinal))
+            Span<byte> stackScratch = stackalloc byte[256];
+            while (pos < rawBytes.Length)
             {
-                if (!seenData)
+                lineNum++;
+                ReadOnlySpan<byte> rest = rawBytes[pos..];
+                int nlIdx = rest.IndexOf((byte)'\n');
+                ReadOnlySpan<byte> line = nlIdx >= 0 ? rest[..nlIdx] : rest;
+                pos += nlIdx >= 0 ? nlIdx + 1 : rest.Length;
+
+                if (line.IndexOfAnyInRange((byte)0x80, (byte)0xFF) >= 0)
                 {
-                    commentLines++;
-                    if (commentLines > MaxCommentLines)
-                    {
-                        return CommandResult<ParsedImage>.Fail(CommandError.Validation("gowin_preamble_overflow",
-                            $"Gowin .fs preamble exceeded {MaxCommentLines} comment lines."));
-                    }
+                    return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_ascii",
+                        $"Line {lineNum}: non-ASCII byte encountered in Gowin .fs image."));
                 }
-                if (trimmed.Contains("Part Number", StringComparison.OrdinalIgnoreCase))
-                    metadata["comment_part"] = trimmed[2..].Trim();
-                continue;
-            }
 
-            seenData = true;
-            if ((trimmed.Length & 7) != 0)
-            {
-                return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_record_width",
-                    $"Line {lineNum}: Gowin .fs binary record length {trimmed.Length} is not a multiple of 8 bits."));
-            }
+                ReadOnlySpan<byte> trimmed = TrimAsciiWhitespace(line);
+                if (trimmed.IsEmpty)
+                    continue;
 
-            int lineStartIdx = wireBytes.Count;
-            int lineByteCount = trimmed.Length >> 3;
-            byte[]? rented = lineByteCount > stackScratch.Length ? ArrayPool<byte>.Shared.Rent(lineByteCount) : null;
-            Span<byte> lineDest = rented is not null
-                ? rented.AsSpan(0, lineByteCount)
-                : stackScratch[..lineByteCount];
-            try
-            {
-                if (!BitstreamSimd.TryPackAsciiBits(trimmed.AsSpan(), lineDest, out int invalidIdx))
+                if (trimmed.StartsWith("//"u8))
+                {
+                    if (!seenData)
+                    {
+                        commentLines++;
+                        if (commentLines > MaxCommentLines)
+                        {
+                            return CommandResult<ParsedImage>.Fail(CommandError.Validation("gowin_preamble_overflow",
+                                $"Gowin .fs preamble exceeded {MaxCommentLines} comment lines."));
+                        }
+                    }
+                    string commentText = Encoding.ASCII.GetString(trimmed);
+                    if (commentText.Contains("Part Number", StringComparison.OrdinalIgnoreCase))
+                        metadata["comment_part"] = commentText[2..].Trim();
+                    continue;
+                }
+
+                seenData = true;
+                if ((trimmed.Length & 7) != 0)
+                {
+                    return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_record_width",
+                        $"Line {lineNum}: Gowin .fs binary record length {trimmed.Length} is not a multiple of 8 bits."));
+                }
+
+                int lineStartIdx = wireBytes.Count;
+                int lineByteCount = trimmed.Length >> 3;
+                if (lineByteCount > stackScratch.Length && (rented is null || rented.Length < lineByteCount))
+                {
+                    if (rented is not null)
+                        ArrayPool<byte>.Shared.Return(rented);
+                    rented = ArrayPool<byte>.Shared.Rent(lineByteCount);
+                }
+                Span<byte> lineDest = lineByteCount <= stackScratch.Length
+                    ? stackScratch[..lineByteCount]
+                    : rented.AsSpan(0, lineByteCount);
+
+                if (!BitstreamSimd.TryPackAsciiBits(trimmed, lineDest, out int invalidIdx))
                 {
                     return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_bit_char",
-                        $"Line {lineNum}: unexpected character '{trimmed[invalidIdx]}' in Gowin .fs binary record."));
+                        $"Line {lineNum}: unexpected character '{(char)trimmed[invalidIdx]}' in Gowin .fs binary record."));
                 }
                 wireBytes.AddRange(lineDest);
-            }
-            finally
-            {
-                if (rented is not null)
-                    ArrayPool<byte>.Shared.Return(rented);
-            }
 
-            // Record opcode 0x06 carries the 32-bit target IDCODE in bytes [4..8] in standard Gowin .fs files.
-            if (wireBytes.Count - lineStartIdx == 8 && wireBytes[lineStartIdx] == 0x06)
-            {
-                embeddedId = (uint)((wireBytes[lineStartIdx + 4] << 24) |
-                                    (wireBytes[lineStartIdx + 5] << 16) |
-                                    (wireBytes[lineStartIdx + 6] << 8) |
-                                    wireBytes[lineStartIdx + 7]);
+                // Record opcode 0x06 carries the 32-bit target IDCODE in bytes [4..8] in standard Gowin .fs files.
+                if (wireBytes.Count - lineStartIdx == 8 && wireBytes[lineStartIdx] == 0x06)
+                {
+                    embeddedId = (uint)((wireBytes[lineStartIdx + 4] << 24) |
+                                        (wireBytes[lineStartIdx + 5] << 16) |
+                                        (wireBytes[lineStartIdx + 6] << 8) |
+                                        wireBytes[lineStartIdx + 7]);
+                }
             }
+        }
+        finally
+        {
+            if (rented is not null)
+                ArrayPool<byte>.Shared.Return(rented);
         }
 
         if (wireBytes.Count == 0)
@@ -110,6 +126,17 @@ public static class GowinFsParser
             Metadata: metadata,
             PayloadSha256: ParsedImage.ComputeSha256(segments),
             Checksum16: crc));
+    }
+
+    private static ReadOnlySpan<byte> TrimAsciiWhitespace(ReadOnlySpan<byte> s)
+    {
+        int start = 0;
+        while (start < s.Length && s[start] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\v' or (byte)'\f')
+            start++;
+        int end = s.Length - 1;
+        while (end >= start && s[end] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\v' or (byte)'\f')
+            end--;
+        return s.Slice(start, end - start + 1);
     }
 
     private static readonly ushort[] Crc16ArcTable = BuildCrc16ArcTable();

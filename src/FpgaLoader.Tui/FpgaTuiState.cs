@@ -69,92 +69,321 @@ public sealed record TuiLogSnapshot(
     int BufferedWhilePausedCount,
     LogForgeOptions? ActiveLogOptions);
 
+/// <summary>Atomic immutable snapshot of UI state and command results for a single render frame.</summary>
+public sealed record TuiRenderSnapshot(
+    TuiTab ActiveTab,
+    TuiCatalogKind CatalogKind,
+    string CatalogFilter,
+    int SelectedCatalogIndex,
+    int CatalogScrollOffset,
+    bool ShowLogDetails,
+    TuiInputMode InputMode,
+    string InputBuffer,
+    TuiPendingAction PendingAction,
+    string? SelectedBoardId,
+    string? SelectedCableId,
+    string? SelectedPartId,
+    bool Simulate,
+    uint? FrequencyHz,
+    string ImagePath,
+    long FlashOffset,
+    bool VerifyAfterWrite,
+    bool BulkErase,
+    bool DryRun,
+    bool IsBusy,
+    DetectResponse? LastDetect,
+    DoctorReport? LastDoctor,
+    ProgrammingPlan? LastPlan,
+    SramLoadReceipt? LastSramReceipt,
+    FlashWriteReceipt? LastFlashReceipt,
+    CommandError? LastError,
+    string StatusBanner);
+
 /// <summary>Mutable UI and session state for the FPGALoader ANSI TUI.</summary>
 public sealed class FpgaTuiState : IDisposable
 {
-    private const int MaxLogEntries = 500;
+    internal const int MaxLogEntries = 500;
     private readonly List<StaticLogRecord> logBuffer = [];
     private readonly List<StaticLogRecord> pausedLogBuffer = [];
     private readonly Lock logLock = new();
     private readonly Lock logTransitionLock = new();
+    private readonly Lock stateLock = new();
     private int? logSinkId;
     private bool disposed;
     private bool ownsLoggingState;
 
     /// <summary>Currently active tab.</summary>
-    public TuiTab ActiveTab { get; set; } = TuiTab.Dashboard;
+    public TuiTab ActiveTab
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = TuiTab.Dashboard;
 
     /// <summary>Currently active catalog sub-table.</summary>
-    public TuiCatalogKind CatalogKind { get; set; } = TuiCatalogKind.Boards;
+    public TuiCatalogKind CatalogKind
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = TuiCatalogKind.Boards;
 
     /// <summary>Active input/confirmation mode.</summary>
-    public TuiInputMode InputMode { get; set; } = TuiInputMode.Normal;
+    public TuiInputMode InputMode
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = TuiInputMode.Normal;
 
     /// <summary>Editable text buffer for search, path, or offset prompts.</summary>
-    public string InputBuffer { get; set; } = string.Empty;
+    public string InputBuffer
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value ?? string.Empty; }
+    } = string.Empty;
 
     /// <summary>Pending write operation when <see cref="InputMode"/> is <see cref="TuiInputMode.ConfirmWrite"/>.</summary>
-    public TuiPendingAction PendingAction { get; set; } = TuiPendingAction.None;
+    public TuiPendingAction PendingAction
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = TuiPendingAction.None;
 
     /// <summary>Selected board ID (optional).</summary>
-    public string? SelectedBoardId { get; set; } = "tangprimer20k";
+    public string? SelectedBoardId
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = "tangprimer20k";
 
     /// <summary>Selected cable ID override (optional).</summary>
-    public string? SelectedCableId { get; set; }
+    public string? SelectedCableId
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Selected FPGA part ID override (optional).</summary>
-    public string? SelectedPartId { get; set; }
+    public string? SelectedPartId
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>True to run against the simulated behavioral target.</summary>
-    public bool Simulate { get; set; } = true;
+    public bool Simulate
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = true;
 
     /// <summary>Optional clock ceiling override in Hz.</summary>
-    public uint? FrequencyHz { get; set; }
+    public uint? FrequencyHz
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional USB vendor ID override.</summary>
+    public ushort? VendorId
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional USB product ID override.</summary>
+    public ushort? ProductId
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional USB bus number filter.</summary>
+    public byte? BusNumber
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional USB device address filter.</summary>
+    public byte? DeviceAddress
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional USB serial selector.</summary>
+    public string? Serial
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional FTDI interface channel (A/B/C/D).</summary>
+    public string? InterfaceChannel
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional legacy libftdi shared library override path.</summary>
+    public string? LegacyLibFtdiPath
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional zero-based chain TAP index counted from TDO.</summary>
+    public int? IndexChain
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional neighbor TAP declarations (&lt;idcode,irlen[,name]&gt;).</summary>
+    public IReadOnlyList<string>? MiscDevices
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional JSONL logical JTAG trace file path.</summary>
+    public string? TracePath
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>True when connecting via Xilinx Virtual Cable TCP.</summary>
+    public bool UseXvc
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional remote XVC/RBB host IP.</summary>
+    public string? RemoteIp
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>Optional remote XVC/RBB TCP port.</summary>
+    public int? RemotePort
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
+
+    /// <summary>True while an asynchronous controller operation is in flight.</summary>
+    public bool IsBusy
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Path to bitstream/image file for operations.</summary>
-    public string ImagePath { get; set; } = string.Empty;
+    public string ImagePath
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value ?? string.Empty; }
+    } = string.Empty;
 
     /// <summary>Flash start offset in bytes.</summary>
-    public long FlashOffset { get; set; }
+    public long FlashOffset
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Verify after flash write.</summary>
-    public bool VerifyAfterWrite { get; set; } = true;
+    public bool VerifyAfterWrite
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    } = true;
 
     /// <summary>Use full-chip bulk erase on flash write.</summary>
-    public bool BulkErase { get; set; }
+    public bool BulkErase
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Validate and compile plan only without mutating hardware.</summary>
-    public bool DryRun { get; set; }
+    public bool DryRun
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Catalog search filter string.</summary>
-    public string CatalogFilter { get; set; } = string.Empty;
+    public string CatalogFilter
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value ?? string.Empty; }
+    } = string.Empty;
 
     /// <summary>Highlighted row index inside the filtered catalog view.</summary>
-    public int SelectedCatalogIndex { get => field; set => field = Math.Max(0, value); }
+    public int SelectedCatalogIndex
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = Math.Max(0, value); }
+    }
 
     /// <summary>Scroll offset inside the catalog table.</summary>
-    public int CatalogScrollOffset { get => field; set => field = Math.Max(0, value); }
+    public int CatalogScrollOffset
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = Math.Max(0, value); }
+    }
 
     /// <summary>True when LogForge telemetry streaming into the TUI is enabled.</summary>
-    public bool LoggingEnabled { get; set; }
+    public bool LoggingEnabled
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = value; }
+    }
 
     /// <summary>Active LogForge host configuration options, if logging was configured.</summary>
-    public LogForgeOptions? ActiveLogOptions { get; set; }
+    public LogForgeOptions? ActiveLogOptions
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = value; }
+    }
 
     /// <summary>True when live LogForge delivery to the TUI view is paused and buffered.</summary>
-    public bool LogPaused { get; set; }
+    public bool LogPaused
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = value; }
+    }
 
     /// <summary>Live substring filter applied across LogForge messages, stages, loggers, and properties.</summary>
-    public string LogSearchFilter { get; set; } = string.Empty;
+    public string LogSearchFilter
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = value ?? string.Empty; }
+    } = string.Empty;
 
     /// <summary>True when the inline structured-properties inspector is shown on the Logs tab.</summary>
-    public bool ShowLogDetails { get; set; }
+    public bool ShowLogDetails
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = value; }
+    }
 
     /// <summary>Minimum level displayed in the Logs tab.</summary>
-    public StaticLogLevel LogMinLevel { get; set; } = StaticLogLevel.Info;
+    public StaticLogLevel LogMinLevel
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = value; }
+    } = StaticLogLevel.Info;
 
     /// <summary>Scroll offset from bottom of filtered log records.</summary>
-    public int LogScrollOffset { get => field; set => field = Math.Max(0, value); }
+    public int LogScrollOffset
+    {
+        get { lock (logLock) return field; }
+        set { lock (logLock) field = Math.Max(0, value); }
+    }
 
     /// <summary>Number of log records buffered while <see cref="LogPaused"/> is true.</summary>
     public int BufferedWhilePausedCount
@@ -177,25 +406,90 @@ public sealed class FpgaTuiState : IDisposable
     }
 
     /// <summary>Latest JTAG/flash detection result.</summary>
-    public DetectResponse? LastDetect { get; set; }
+    public DetectResponse? LastDetect
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Latest doctor report.</summary>
-    public DoctorReport? LastDoctor { get; set; }
+    public DoctorReport? LastDoctor
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Latest compiled dry-run programming plan.</summary>
-    public ProgrammingPlan? LastPlan { get; set; }
+    public ProgrammingPlan? LastPlan
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Latest SRAM receipt.</summary>
-    public SramLoadReceipt? LastSramReceipt { get; set; }
+    public SramLoadReceipt? LastSramReceipt
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Latest flash write receipt.</summary>
-    public FlashWriteReceipt? LastFlashReceipt { get; set; }
+    public FlashWriteReceipt? LastFlashReceipt
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Latest structured command error (including <c>OutcomeUnknown</c>).</summary>
-    public CommandError? LastError { get; set; }
+    public CommandError? LastError
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value; }
+    }
 
     /// <summary>Status message rendered in the bottom bar.</summary>
-    public string StatusBanner { get; set; } = "Ready. Press [1-4] tabs, [d] detect, [p] plan, [?] help, [q] quit.";
+    public string StatusBanner
+    {
+        get { lock (stateLock) return field; }
+        set { lock (stateLock) field = value ?? string.Empty; }
+    } = "Ready. Press [1-4] tabs, [d] detect, [p] plan, [?] help, [q] quit.";
+
+    /// <summary>Returns an atomic immutable snapshot of UI fields and command results for a single render frame.</summary>
+    public TuiRenderSnapshot SnapshotRenderState()
+    {
+        bool showDetails = ShowLogDetails;
+        lock (stateLock)
+        {
+            return new TuiRenderSnapshot(
+                ActiveTab,
+                CatalogKind,
+                CatalogFilter,
+                SelectedCatalogIndex,
+                CatalogScrollOffset,
+                showDetails,
+                InputMode,
+                InputBuffer,
+                PendingAction,
+                SelectedBoardId,
+                SelectedCableId,
+                SelectedPartId,
+                Simulate,
+                FrequencyHz,
+                ImagePath,
+                FlashOffset,
+                VerifyAfterWrite,
+                BulkErase,
+                DryRun,
+                IsBusy,
+                LastDetect,
+                LastDoctor,
+                LastPlan,
+                LastSramReceipt,
+                LastFlashReceipt,
+                LastError,
+                StatusBanner);
+        }
+    }
 
     /// <summary>Appends a <see cref="StaticLogRecord"/> to the bounded thread-safe TUI ring buffer (or pause buffer).</summary>
     public void AppendLog(StaticLogRecord record)
@@ -203,6 +497,8 @@ public sealed class FpgaTuiState : IDisposable
         ArgumentNullException.ThrowIfNull(record);
         lock (logLock)
         {
+            if (disposed)
+                return;
             var target = LogPaused ? pausedLogBuffer : logBuffer;
             target.Add(record);
             if (target.Count > MaxLogEntries)
@@ -265,30 +561,37 @@ public sealed class FpgaTuiState : IDisposable
     /// <summary>Attaches or detaches the in-process LogForge sink to match <see cref="LoggingEnabled"/>.</summary>
     public void SyncLogSubscription()
     {
-        bool shouldAttach;
-        lock (logLock)
-            shouldAttach = !disposed && LoggingEnabled && !logSinkId.HasValue;
-
-        if (!LoggingEnabled)
+        lock (logTransitionLock)
         {
-            DetachLogSink();
-            return;
-        }
-        if (!shouldAttach)
-            return;
-
-        int id = Log.AddFilteredSink(AppendLog, StaticLogLevel.Trace);
-        bool keep = false;
-        lock (logLock)
-        {
-            if (!disposed && LoggingEnabled && !logSinkId.HasValue)
+            bool shouldAttach;
+            bool enabled;
+            lock (logLock)
             {
-                logSinkId = id;
-                keep = true;
+                enabled = !disposed && LoggingEnabled;
+                shouldAttach = enabled && !logSinkId.HasValue;
             }
+
+            if (!enabled)
+            {
+                DetachLogSink();
+                return;
+            }
+            if (!shouldAttach)
+                return;
+
+            int id = Log.AddFilteredSink(AppendLog, StaticLogLevel.Trace);
+            bool keep = false;
+            lock (logLock)
+            {
+                if (!disposed && LoggingEnabled && !logSinkId.HasValue)
+                {
+                    logSinkId = id;
+                    keep = true;
+                }
+            }
+            if (!keep)
+                Log.RemoveSink(id);
         }
-        if (!keep)
-            Log.RemoveSink(id);
     }
 
     /// <summary>Detaches the in-process LogForge sink if currently attached.</summary>
@@ -390,13 +693,32 @@ public sealed class FpgaTuiState : IDisposable
     }
 
     /// <summary>Builds an <see cref="AdapterConnectionOptions"/> from the current TUI session settings.</summary>
-    public AdapterConnectionOptions BuildConnectionOptions(string? catalogOverlayPath = null) => new(
-        BoardId: SelectedBoardId,
-        CableId: SelectedCableId,
-        PartId: SelectedPartId,
-        FrequencyHz: FrequencyHz,
-        Simulate: Simulate,
-        CatalogOverlayPath: catalogOverlayPath);
+    public AdapterConnectionOptions BuildConnectionOptions(string? catalogOverlayPath = null)
+    {
+        lock (stateLock)
+        {
+            return new AdapterConnectionOptions(
+                BoardId: SelectedBoardId,
+                CableId: SelectedCableId,
+                PartId: SelectedPartId,
+                FrequencyHz: FrequencyHz,
+                VendorId: VendorId,
+                ProductId: ProductId,
+                Serial: Serial,
+                InterfaceChannel: InterfaceChannel,
+                BusNumber: BusNumber,
+                DeviceAddress: DeviceAddress,
+                IndexChain: IndexChain,
+                MiscDevices: MiscDevices,
+                LegacyLibFtdiPath: LegacyLibFtdiPath,
+                RemoteIp: RemoteIp,
+                RemotePort: RemotePort,
+                UseXvc: UseXvc,
+                Simulate: Simulate,
+                TracePath: TracePath,
+                CatalogOverlayPath: catalogOverlayPath);
+        }
+    }
 
     /// <summary>Detaches any attached LogForge sink and restores zero-overhead LogForge state when owned.</summary>
     public void Dispose()

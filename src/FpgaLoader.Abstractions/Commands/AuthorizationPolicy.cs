@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace FpgaLoader.Abstractions.Commands;
 
 /// <summary>Risk tier governing whether a command may mutate volatile, persistent, raw, or irreversible target state.</summary>
@@ -65,13 +68,23 @@ public sealed record HostAuthorizationPolicy(
             AuthorizationTier.IrreversibleFuse when !AllowIrreversibleFuse => CommandResult<Unit>.Fail(
                 CommandError.Authorization("otp_disabled",
                     $"Operation '{operationName}' targets irreversible OTP/NVCM/eFuse memory and is disabled by policy.")),
-            AuthorizationTier.IrreversibleFuse when string.IsNullOrWhiteSpace(IrreversibleConfirmationToken) ||
-                !string.Equals(IrreversibleConfirmationToken, confirmationToken, StringComparison.Ordinal) =>
+            AuthorizationTier.IrreversibleFuse when !TokensEqualFixedTime(IrreversibleConfirmationToken, confirmationToken) =>
                 CommandResult<Unit>.Fail(CommandError.Authorization("otp_confirmation_mismatch",
                     $"Operation '{operationName}' requires an explicit matching OTP confirmation token.")),
             AuthorizationTier.IrreversibleFuse => CommandResult<Unit>.Ok(Unit.Value),
             _ => CommandResult<Unit>.Fail(CommandError.Authorization("unsupported_authorization_tier",
                 $"Operation '{operationName}' specifies unsupported authorization tier '{tier}'.")),
         };
+    }
+
+    private static bool TokensEqualFixedTime(string? expected, string? actual)
+    {
+        if (string.IsNullOrWhiteSpace(expected) || string.IsNullOrWhiteSpace(actual))
+            return false;
+        Span<byte> h1 = stackalloc byte[32];
+        Span<byte> h2 = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(expected), h1);
+        SHA256.HashData(Encoding.UTF8.GetBytes(actual), h2);
+        return CryptographicOperations.FixedTimeEquals(h1, h2);
     }
 }

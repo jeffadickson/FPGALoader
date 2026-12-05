@@ -122,14 +122,14 @@ public sealed class SimulatedSpiFlash : ISpiTransport
                     readOut[i] = rAddr + i < memory.Length ? memory[rAddr + i] : (byte)0xFF;
                 return ValueTask.FromResult(CommandResult<byte[]>.Ok(readOut));
 
-            case 0x20 or 0x21 or 0x52 or 0xD8 or 0xDC: // Sector/Block Erase (3B & 4B)
+            case 0x20 or 0x21 or 0x52 or 0x5C or 0xD8 or 0xDC: // Sector/Block Erase (3B & 4B)
                 if (ShouldInjectFault())
                     return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("sim_usb_timeout", "Injected USB timeout during flash erase.")));
                 if (writeEnabled && (statusReg & 0x1C) == 0 && !globalLocked)
                 {
-                    bool erase4B = cmd is 0x21 or 0xDC || fourByteMode;
+                    bool erase4B = cmd is 0x21 or 0x5C or 0xDC || fourByteMode;
                     long eAddr = ReadAddress(span, erase4B);
-                    int eSize = cmd is 0x20 or 0x21 ? 4096 : cmd == 0x52 ? 32768 : 65536;
+                    int eSize = cmd is 0x20 or 0x21 ? 4096 : cmd is 0x52 or 0x5C ? 32768 : 65536;
                     long baseAddr = (eAddr / eSize) * eSize;
                     for (long a = baseAddr; a < Math.Min(memory.Length, baseAddr + eSize); a++)
                         memory[a] = 0xFF;

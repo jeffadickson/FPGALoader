@@ -29,12 +29,37 @@ public static class ImageFormatRegistry
         if (GitBitstreamSource.IsGitRefPath(path))
         {
             var gitRes = GitBitstreamSource.ReadBlob(path, gitWorkingDirectory, maxBytes, restrictGitRootToWorkingDir);
-            return gitRes.Bind(blob => ParseBytes(blob.RawBytes, blob.SuggestedFileName, explicitFileType, maxBytes)
+            return gitRes.Bind(blob => ParseOwnedBuffer(blob.RawBytes, blob.SuggestedFileName, explicitFileType, maxBytes)
                 .Map(img => WithGitProvenance(img, blob.Provenance)));
         }
 
         return ReadBoundedFile(path, maxBytes, "missing_image_path", "image_not_found", "image_too_large", "image_read_failed")
-            .Bind(raw => ParseBytes(raw, Path.GetFileName(path), explicitFileType, maxBytes));
+            .Bind(raw => ParseOwnedBuffer(raw, Path.GetFileName(path), explicitFileType, maxBytes));
+    }
+
+    private static CommandResult<ParsedImage> ParseOwnedBuffer(
+        byte[] raw,
+        string fileName,
+        string? explicitFileType,
+        int maxBytes)
+    {
+        if (raw.Length == 0)
+            return CommandResult<ParsedImage>.Fail(CommandError.Validation("empty_image", "Image payload is empty."));
+
+        if (IsGzip(raw) || fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+        {
+            var decomp = DecompressBounded(raw, maxBytes);
+            if (decomp.IsFailure)
+                return CommandResult<ParsedImage>.Fail(decomp.Error!);
+            string innerName = fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? fileName[..^3] : fileName;
+            return ParseUncompressed(decomp.Value!, innerName, explicitFileType);
+        }
+
+        if (raw.Length > maxBytes)
+            return CommandResult<ParsedImage>.Fail(CommandError.Validation("image_too_large",
+                $"Image size {raw.Length} exceeds limit {maxBytes} bytes."));
+
+        return ParseUncompressed(raw, fileName, explicitFileType);
     }
 
     /// <summary>Asynchronously reads and parses an image file or local <c>git:&lt;rev&gt;:&lt;path&gt;</c> ref.</summary>
@@ -131,6 +156,8 @@ public static class ImageFormatRegistry
             return CommandResult<byte[]>.Fail(CommandError.Validation("invalid_limit", "Maximum file size must be positive."));
         if (!File.Exists(path))
             return CommandResult<byte[]>.Fail(CommandError.Validation(notFoundCode, $"File '{path}' does not exist."));
+        if (!IsRegularFileSafe(path))
+            return CommandResult<byte[]>.Fail(CommandError.Validation(ioErrorCode, $"Path '{path}' is a non-regular file or device node."));
 
         byte[] chunk = ArrayPool<byte>.Shared.Rent(16384);
         try
@@ -185,6 +212,8 @@ public static class ImageFormatRegistry
             return CommandResult<byte[]>.Fail(CommandError.Validation("invalid_limit", "Maximum file size must be positive."));
         if (!File.Exists(path))
             return CommandResult<byte[]>.Fail(CommandError.Validation(notFoundCode, $"File '{path}' does not exist."));
+        if (!IsRegularFileSafe(path))
+            return CommandResult<byte[]>.Fail(CommandError.Validation(ioErrorCode, $"Path '{path}' is a non-regular file or device node."));
 
         byte[] chunk = ArrayPool<byte>.Shared.Rent(16384);
         try
@@ -385,10 +414,30 @@ public static class ImageFormatRegistry
         // Magic fallback when no extension is available
         if (AlteraPofParser.HasMagic(data)) return CommandResult<ImageFormat>.Ok(ImageFormat.AlteraPof);
         if (XilinxBitParser.HasHeaderMagic(data)) return CommandResult<ImageFormat>.Ok(ImageFormat.XilinxBit);
-        if (LooksLikeLatticeBit(data)) return CommandResult<ImageFormat>.Ok(ImageFormat.LatticeBit);
+        if (LooksLikeLatticeBitMagic(data)) return CommandResult<ImageFormat>.Ok(ImageFormat.LatticeBit);
         return CommandResult<ImageFormat>.Ok(ImageFormat.RawBinary);
     }
 
+    private static bool IsRegularFileSafe(string path)
+    {
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(path);
+            return (attrs & (FileAttributes.Directory | FileAttributes.Device)) == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static ReadOnlySpan<byte> LatticeEndComment => [0x00, 0xFF];
+    private static ReadOnlySpan<byte> LatticeSync => [0xBD, 0xB3];
+
     private static bool LooksLikeLatticeBit(ReadOnlySpan<byte> data) =>
         data.Length >= 4 && data[0] == 0xFF && data[1] == 0x00;
+
+    private static bool LooksLikeLatticeBitMagic(ReadOnlySpan<byte> data) =>
+        LooksLikeLatticeBit(data) &&
+        (data[2..].IndexOf(LatticeEndComment) >= 0 || data[2..].IndexOf(LatticeSync) >= 0);
 }

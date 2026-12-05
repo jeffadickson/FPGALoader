@@ -20,99 +20,131 @@ public static class SvfExecutor
         TapState endIr = TapState.RunTestIdle;
         TapState endDr = TapState.RunTestIdle;
         SvfScanData? hir = null, hdr = null, tir = null, tdr = null;
+        uint defaultClockHz = transport.Capabilities.MaxClockHz > 0
+            ? Math.Min(transport.Capabilities.MaxClockHz, 6_000_000u)
+            : 1_000_000u;
+        uint activeClockHz = defaultClockHz;
         int executed = 0;
 
+        int currentLine = 1;
         foreach (var op in plan.Operations)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            switch (op.Kind)
+            currentLine = op.LineNumber;
+            try
             {
-                case SvfCommandKind.EndIr:
-                    endIr = op.EndState!.Value;
-                    break;
-                case SvfCommandKind.EndDr:
-                    endDr = op.EndState!.Value;
-                    break;
-                case SvfCommandKind.Hir:
-                    hir = op.Scan;
-                    break;
-                case SvfCommandKind.Hdr:
-                    hdr = op.Scan;
-                    break;
-                case SvfCommandKind.Tir:
-                    tir = op.Scan;
-                    break;
-                case SvfCommandKind.Tdr:
-                    tdr = op.Scan;
-                    break;
-                case SvfCommandKind.Frequency:
-                    if (op.FrequencyHz is uint hz)
-                    {
-                        var freqRes = await transport.SetClockHzAsync(hz, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                switch (op.Kind)
+                {
+                    case SvfCommandKind.EndIr:
+                        endIr = op.EndState!.Value;
+                        break;
+                    case SvfCommandKind.EndDr:
+                        endDr = op.EndState!.Value;
+                        break;
+                    case SvfCommandKind.Hir:
+                        hir = op.Scan;
+                        break;
+                    case SvfCommandKind.Hdr:
+                        hdr = op.Scan;
+                        break;
+                    case SvfCommandKind.Tir:
+                        tir = op.Scan;
+                        break;
+                    case SvfCommandKind.Tdr:
+                        tdr = op.Scan;
+                        break;
+                    case SvfCommandKind.Frequency:
+                        uint targetHz = op.FrequencyHz ?? defaultClockHz;
+                        var freqRes = await transport.SetClockHzAsync(targetHz, cancellationToken).ConfigureAwait(false);
                         if (freqRes.IsFailure)
                             return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, freqRes.Error!);
-                    }
-                    break;
-                case SvfCommandKind.Trst:
-                    if (op.TrstMode is "ON" or "Z" or "PULSE")
-                    {
-                        var rst = await transport.ResetToIdleAsync(cancellationToken).ConfigureAwait(false);
-                        if (rst.IsFailure)
-                            return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, rst.Error!);
-                    }
-                    break;
-                case SvfCommandKind.State:
-                    var stateBuilder = new JtagBatchBuilder(transport.CurrentState);
-                    foreach (var s in op.StatePath!)
-                    {
-                        if (s == TapState.TestLogicReset && stateBuilder.CurrentState == TapState.TestLogicReset)
-                            stateBuilder.ForceTestLogicReset();
-                        else
-                            stateBuilder.MoveTo(s);
-                    }
-                    var stateRes = await transport.ExecuteBatchAsync(stateBuilder.Build(), cancellationToken).ConfigureAwait(false);
-                    if (stateRes.IsFailure)
-                        return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, stateRes.Error!);
-                    break;
-                case SvfCommandKind.RunTest:
-                    var rtBuilder = new JtagBatchBuilder(transport.CurrentState);
-                    var runState = op.RunState ?? TapState.RunTestIdle;
-                    rtBuilder.MoveTo(runState);
-                    rtBuilder.ClockInCurrentState(op.RunClocks);
-                    if (op.EndState is TapState rtEnd)
-                        rtBuilder.MoveTo(rtEnd);
-                    var rtRes = await transport.ExecuteBatchAsync(rtBuilder.Build(), cancellationToken).ConfigureAwait(false);
-                    if (rtRes.IsFailure)
-                        return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, rtRes.Error!);
-                    break;
-                case SvfCommandKind.Sir or SvfCommandKind.Sdr:
-                    bool isIr = op.Kind == SvfCommandKind.Sir;
-                    var scan = op.Scan!;
-                    var header = isIr ? hir : hdr;
-                    var trailer = isIr ? tir : tdr;
-                    var (totalBits, combinedTdi, payloadStartBit) = CombinePadding(header, scan, trailer);
-                    bool checkTdo = scan.TdoExpected is not null;
-                    var scanBuilder = new JtagBatchBuilder(transport.CurrentState);
-                    var handle = isIr
-                        ? scanBuilder.ShiftIr(totalBits, combinedTdi, checkTdo, endIr)
-                        : scanBuilder.ShiftDr(totalBits, combinedTdi, checkTdo, endDr);
-                    var scanRes = await transport.ExecuteBatchAsync(scanBuilder.Build(), cancellationToken).ConfigureAwait(false);
-                    if (scanRes.IsFailure)
-                        return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, scanRes.Error!);
-
-                    if (checkTdo)
-                    {
-                        var sampled = handle.Slice(scanRes.Value!);
-                        if (!VerifyMaskedTdo(sampled, payloadStartBit, scan.BitCount, scan.TdoExpected!, scan.Mask, out int badBit))
+                        activeClockHz = freqRes.Value > 0 ? freqRes.Value : targetHz;
+                        break;
+                    case SvfCommandKind.Trst:
+                        if (op.TrstMode is "ON" or "Z" or "PULSE")
                         {
-                            return CommandResult<int>.Fail(CommandError.Execution("svf_tdo_mismatch",
-                                $"SVF line {op.LineNumber}: TDO mismatch at bit {badBit} of {op.Kind}."));
+                            var rst = await transport.ResetToIdleAsync(cancellationToken).ConfigureAwait(false);
+                            if (rst.IsFailure)
+                                return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, rst.Error!);
                         }
-                    }
-                    break;
+                        break;
+                    case SvfCommandKind.State:
+                        var stateBuilder = new JtagBatchBuilder(transport.CurrentState);
+                        foreach (var s in op.StatePath!)
+                        {
+                            if (s == TapState.TestLogicReset && stateBuilder.CurrentState == TapState.TestLogicReset)
+                                stateBuilder.ForceTestLogicReset();
+                            else
+                                stateBuilder.MoveTo(s);
+                        }
+                        var stateRes = await transport.ExecuteBatchAsync(stateBuilder.Build(), cancellationToken).ConfigureAwait(false);
+                        if (stateRes.IsFailure)
+                            return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, stateRes.Error!);
+                        break;
+                    case SvfCommandKind.RunTest:
+                        int totalClocks = op.RunClocks;
+                        if (op.MinTimeSeconds is double minSec && minSec > 0)
+                        {
+                            int timedClocks = (int)Math.Clamp(Math.Ceiling(minSec * activeClockHz), 1, 10_000_000);
+                            totalClocks = Math.Max(totalClocks, timedClocks);
+                        }
+                        var rtBuilder = new JtagBatchBuilder(transport.CurrentState);
+                        var runState = op.RunState ?? TapState.RunTestIdle;
+                        rtBuilder.MoveTo(runState);
+                        rtBuilder.ClockInCurrentState(totalClocks);
+                        if (op.EndState is TapState rtEnd)
+                            rtBuilder.MoveTo(rtEnd);
+                        var rtRes = await transport.ExecuteBatchAsync(rtBuilder.Build(), cancellationToken).ConfigureAwait(false);
+                        if (rtRes.IsFailure)
+                            return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, rtRes.Error!);
+                        break;
+                    case SvfCommandKind.Sir or SvfCommandKind.Sdr:
+                        bool isIr = op.Kind == SvfCommandKind.Sir;
+                        var scan = op.Scan!;
+                        var header = isIr ? hir : hdr;
+                        var trailer = isIr ? tir : tdr;
+                        var (totalBits, combinedTdi, payloadStartBit) = CombinePadding(header, scan, trailer);
+                        bool checkTdo = scan.TdoExpected is not null || header?.TdoExpected is not null || trailer?.TdoExpected is not null;
+                        var scanBuilder = new JtagBatchBuilder(transport.CurrentState);
+                        var handle = isIr
+                            ? scanBuilder.ShiftIr(totalBits, combinedTdi, checkTdo, endIr)
+                            : scanBuilder.ShiftDr(totalBits, combinedTdi, checkTdo, endDr);
+                        var scanRes = await transport.ExecuteBatchAsync(scanBuilder.Build(), cancellationToken).ConfigureAwait(false);
+                        if (scanRes.IsFailure)
+                            return FailSvfAtOp(op.LineNumber, executed, plan.Operations.Count, scanRes.Error!);
+
+                        if (checkTdo)
+                        {
+                            var sampled = handle.Slice(scanRes.Value!);
+                            if (header?.TdoExpected is not null &&
+                                !VerifyMaskedTdo(sampled, 0, header.BitCount, header.TdoExpected, header.Mask, out int hdrBad))
+                            {
+                                return FailSvfAtOp(op.LineNumber, Math.Max(1, executed), plan.Operations.Count,
+                                    CommandError.Execution("svf_tdo_mismatch", $"Header TDO mismatch at bit {hdrBad} of {op.Kind}."));
+                            }
+                            if (scan.TdoExpected is not null &&
+                                !VerifyMaskedTdo(sampled, payloadStartBit, scan.BitCount, scan.TdoExpected, scan.Mask, out int badBit))
+                            {
+                                return FailSvfAtOp(op.LineNumber, Math.Max(1, executed), plan.Operations.Count,
+                                    CommandError.Execution("svf_tdo_mismatch", $"TDO mismatch at bit {badBit} of {op.Kind}."));
+                            }
+                            if (trailer?.TdoExpected is not null &&
+                                !VerifyMaskedTdo(sampled, payloadStartBit + scan.BitCount, trailer.BitCount, trailer.TdoExpected, trailer.Mask, out int trlBad))
+                            {
+                                return FailSvfAtOp(op.LineNumber, Math.Max(1, executed), plan.Operations.Count,
+                                    CommandError.Execution("svf_tdo_mismatch", $"Trailer TDO mismatch at bit {trlBad} of {op.Kind}."));
+                            }
+                        }
+                        break;
+                }
+                executed++;
             }
-            executed++;
+            catch (OperationCanceledException) when (executed > 0)
+            {
+                return FailSvfAtOp(currentLine, executed, plan.Operations.Count,
+                    CommandError.Execution("svf_cancelled", "SVF execution was cancelled mid-sequence."));
+            }
         }
 
         return CommandResult<int>.Ok(executed);

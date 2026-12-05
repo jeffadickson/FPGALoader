@@ -28,7 +28,7 @@ public sealed record AdapterConnectionOptions(
     int? RemotePort = null,
     bool UseXvc = false,
     bool UseDfu = false,
-    byte DfuAltSetting = 0,
+    byte? DfuAltSetting = null,
     bool Simulate = false,
     string? TracePath = null,
     string? CatalogOverlayPath = null);
@@ -93,7 +93,8 @@ public sealed record PlanCompileRequest(
     long FlashOffset = 0,
     bool BulkErase = false,
     bool Verify = false,
-    bool ExternalFlash = false);
+    bool ExternalFlash = false,
+    string? ExpectedSha256 = null);
 
 /// <summary>Request for <c>chain.detect</c>.</summary>
 public sealed record DetectRequest(AdapterConnectionOptions Connection, bool IncludeFlash = false);
@@ -187,7 +188,11 @@ public sealed record DeviceInspectResponse(
     string Summary);
 
 /// <summary>Request for <c>svf.run</c>.</summary>
-public sealed record SvfRunRequest(AdapterConnectionOptions Connection, string SvfPath, bool DryRun = false);
+public sealed record SvfRunRequest(
+    AdapterConnectionOptions Connection,
+    string SvfPath,
+    bool DryRun = false,
+    string? ExpectedSha256 = null);
 
 /// <summary>Receipt for <c>svf.run</c>.</summary>
 public sealed record SvfRunReceipt(int OperationsExecuted, string Sha256);

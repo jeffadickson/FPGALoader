@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Diagnostics;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Simd;
@@ -10,11 +12,12 @@ namespace FpgaLoader.Transports.Usb;
 public sealed class Ch347JtagTransport : IBatchedJtagTransport
 {
     private const byte CmdClockInit = 0xD0;
-    private const byte CmdBitOpRead = 0xD1;
-    private const byte CmdBitOp = 0xD2;
-    private const byte CmdShiftWriteRead = 0xD3;
-    private const byte CmdShiftWriteOnly = 0xD4;
-    private const int MaxShiftBytesPerPacket = 4096;
+    private const byte CmdBitOp = 0xD1;
+    private const byte CmdBitOpRead = 0xD2;
+    private const byte CmdShiftWriteOnly = 0xD3;
+    private const byte CmdShiftWriteRead = 0xD4;
+    private const int MaxShiftBytesPerPacket = 507;
+    private const int UsbHighSpeedPacketSize = 512;
     private readonly IUsbEndpointIo usb;
     private readonly byte epIn;
     private readonly byte epOut;
@@ -53,7 +56,7 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
         byte[] frame = BuildClockFrame(requestedHz, out uint actual);
         var wr = await usb.BulkWriteAsync(epOut, frame, 2000, cancellationToken).ConfigureAwait(false);
         if (wr.IsFailure) return CommandResult<uint>.Fail(wr.Error!);
-        var rd = await usb.BulkReadAsync(epIn, 64, 2000, cancellationToken).ConfigureAwait(false);
+        var rd = await ReadExactUsbAsync(3 + 1, UsbHighSpeedPacketSize, 2000, cancellationToken).ConfigureAwait(false);
         return rd.IsFailure ? CommandResult<uint>.Fail(rd.Error!) : CommandResult<uint>.Ok(actual);
     }
 
@@ -100,21 +103,28 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
                 while (bytePos < fullBytes)
                 {
                     int chunk = Math.Min(MaxShiftBytesPerPacket, fullBytes - bytePos);
-                    byte[] pkt = new byte[3 + chunk];
-                    pkt[0] = op.CaptureTdo ? CmdShiftWriteRead : CmdShiftWriteOnly;
-                    pkt[1] = (byte)(chunk & 0xFF);
-                    pkt[2] = (byte)(chunk >> 8);
-                    tdiBuf.Span.Slice(op.TdiOffset + bytePos, chunk).CopyTo(pkt.AsSpan(3));
-                    var wr = await usb.BulkWriteAsync(epOut, pkt, 5000, cancellationToken).ConfigureAwait(false);
-                    if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                    int pktLen = 3 + chunk;
+                    byte[] pkt = ArrayPool<byte>.Shared.Rent(pktLen);
+                    try
+                    {
+                        pkt[0] = op.CaptureTdo ? CmdShiftWriteRead : CmdShiftWriteOnly;
+                        pkt[1] = (byte)(chunk & 0xFF);
+                        pkt[2] = (byte)(chunk >> 8);
+                        tdiBuf.Span.Slice(op.TdiOffset + bytePos, chunk).CopyTo(pkt.AsSpan(3));
+                        var wr = await usb.BulkWriteAsync(epOut, pkt.AsMemory(0, pktLen), 5000, cancellationToken).ConfigureAwait(false);
+                        if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(pkt);
+                    }
 
                     if (op.CaptureTdo)
                     {
-                        var rd = await usb.BulkReadAsync(epIn, chunk + 3, 5000, cancellationToken).ConfigureAwait(false);
+                        var rd = await ReadExactUsbAsync(chunk + 3, UsbHighSpeedPacketSize, 5000, cancellationToken).ConfigureAwait(false);
                         if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
                         byte[] rx = rd.Value!;
-                        if (rx.Length > 3)
-                            rx.AsSpan(3, Math.Min(chunk, rx.Length - 3)).CopyTo(tdoOut.AsSpan(op.TdoOffset + bytePos));
+                        rx.AsSpan(3, chunk).CopyTo(tdoOut.AsSpan(op.TdoOffset + bytePos));
                     }
                     bytePos += chunk;
                 }
@@ -173,27 +183,37 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
         {
             int chunk = Math.Min(maxBitsPerBitOp, bitCount - pos);
             int dataLen = chunk * 2;
-            byte[] pkt = new byte[3 + dataLen];
-            pkt[0] = captureTdo ? CmdBitOpRead : CmdBitOp;
-            pkt[1] = (byte)(dataLen & 0xFF);
-            pkt[2] = (byte)(dataLen >> 8);
-            for (int b = 0; b < chunk; b++)
+            int pktLen = 3 + dataLen;
+            byte[] pkt = ArrayPool<byte>.Shared.Rent(pktLen);
+            try
             {
-                bool tms = getTms(pos + b);
-                bool tdi = getTdi(pos + b);
-                byte level = (byte)((tms ? 0x02 : 0x00) | (tdi ? 0x10 : 0x00));
-                pkt[3 + b * 2] = level;
-                pkt[4 + b * 2] = (byte)(level | 0x01);
+                pkt[0] = captureTdo ? CmdBitOpRead : CmdBitOp;
+                pkt[1] = (byte)(dataLen & 0xFF);
+                pkt[2] = (byte)(dataLen >> 8);
+                for (int b = 0; b < chunk; b++)
+                {
+                    bool tms = getTms(pos + b);
+                    bool tdi = getTdi(pos + b);
+                    byte level = (byte)((tms ? 0x02 : 0x00) | (tdi ? 0x10 : 0x00));
+                    pkt[3 + b * 2] = level;
+                    pkt[4 + b * 2] = (byte)(level | 0x01);
+                }
+                var wr = await usb.BulkWriteAsync(epOut, pkt.AsMemory(0, pktLen), 2000, ct).ConfigureAwait(false);
+                if (wr.IsFailure) return CommandResult<Unit>.Fail(wr.Error!);
             }
-            var wr = await usb.BulkWriteAsync(epOut, pkt, 2000, ct).ConfigureAwait(false);
-            if (wr.IsFailure) return CommandResult<Unit>.Fail(wr.Error!);
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(pkt);
+            }
             if (captureTdo && tdoDst is not null)
             {
-                // Drain/capture TDO bit readings if returned by adapter
-                var rd = await usb.BulkReadAsync(epIn, Math.Max(64, chunk + 3), 2000, ct).ConfigureAwait(false);
+                var rd = await ReadExactUsbAsync(chunk + 3, UsbHighSpeedPacketSize, 2000, ct).ConfigureAwait(false);
                 if (rd.IsFailure) return CommandResult<Unit>.Fail(rd.Error!);
                 byte[] rx = rd.Value!;
-                for (int b = 0; b < chunk && 3 + b < rx.Length; b++)
+                if (rx.Length < 3 + chunk)
+                    return CommandResult<Unit>.Fail(CommandError.Execution("ch347_short_read",
+                        $"CH347 CMD_BIT_OP_RD returned {rx.Length}/{3 + chunk} bytes."));
+                for (int b = 0; b < chunk; b++)
                 {
                     if ((rx[3 + b] & 0x01) != 0)
                     {
@@ -205,6 +225,31 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
             pos += chunk;
         }
         return CommandResult<Unit>.Ok(Unit.Value);
+    }
+
+    private async ValueTask<CommandResult<byte[]>> ReadExactUsbAsync(
+        int expectedBytes, int minReadRequestBytes, int timeoutMs, CancellationToken ct)
+    {
+        byte[] assembled = new byte[expectedBytes];
+        int total = 0;
+        while (total < expectedBytes)
+        {
+            ct.ThrowIfCancellationRequested();
+            int req = Math.Max(minReadRequestBytes, expectedBytes - total);
+            var rd = await usb.BulkReadAsync(epIn, req, timeoutMs, ct).ConfigureAwait(false);
+            if (rd.IsFailure)
+                return CommandResult<byte[]>.Fail(rd.Error!);
+
+            byte[] chunk = rd.Value!;
+            if (chunk.Length == 0)
+                return CommandResult<byte[]>.Fail(CommandError.Execution("ch347_short_read",
+                    $"CH347 USB IN transfer returned 0 bytes ({total}/{expectedBytes} received)."));
+
+            int copy = Math.Min(chunk.Length, expectedBytes - total);
+            chunk.AsSpan(0, copy).CopyTo(assembled.AsSpan(total));
+            total += copy;
+        }
+        return CommandResult<byte[]>.Ok(assembled);
     }
 
     /// <inheritdoc />
@@ -328,8 +373,15 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
                         cancellationToken).ConfigureAwait(false);
                     if (rsp.IsFailure) return CommandResult<JtagBatchResult>.Fail(rsp.Error!);
 
-                    if (op.CaptureTdo && rsp.Value!.Length >= 2 + chunkBytes)
+                    if (op.CaptureTdo)
+                    {
+                        if (rsp.Value!.Length < 2 + chunkBytes)
+                        {
+                            return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("cmsisdap_short_tdo_response",
+                                $"CMSIS-DAP returned {rsp.Value.Length}/{2 + chunkBytes} bytes during TDO shift capture."));
+                        }
                         InsertBitSlice(rsp.Value.AsSpan(2, chunkBytes), chunkBits, tdo, op.TdoOffset, bitPos);
+                    }
 
                     bitPos += chunkBits;
                 }
@@ -340,8 +392,16 @@ public sealed class CmsisDapJtagTransport : IBatchedJtagTransport
                     byte lastBit = (byte)((buf.Span[op.TdiOffset + (lastIdx >> 3)] >> (lastIdx & 7)) & 1);
                     var rsp = await ExchangeAsync(BuildJtagSequenceFrame(1, true, op.CaptureTdo, [lastBit]), cancellationToken).ConfigureAwait(false);
                     if (rsp.IsFailure) return CommandResult<JtagBatchResult>.Fail(rsp.Error!);
-                    if (op.CaptureTdo && rsp.Value!.Length >= 3 && (rsp.Value[2] & 1) != 0)
-                        tdo[op.TdoOffset + (lastIdx >> 3)] |= (byte)(1 << (lastIdx & 7));
+                    if (op.CaptureTdo)
+                    {
+                        if (rsp.Value!.Length < 3)
+                        {
+                            return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("cmsisdap_short_tdo_response",
+                                $"CMSIS-DAP returned {rsp.Value.Length}/3 bytes during exit-bit TDO capture."));
+                        }
+                        if ((rsp.Value[2] & 1) != 0)
+                            tdo[op.TdoOffset + (lastIdx >> 3)] |= (byte)(1 << (lastIdx & 7));
+                    }
                 }
 
                 CurrentState = op.ExitShiftOnLastBit
@@ -433,8 +493,10 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
     private const byte CmdClk = 0x06;
     private const byte SigTck = 0x02;
     private const byte SigTdi = 0x04;
-    private const byte SigTms = 0x08;
-    private const byte SigReadTdo = 0x80;
+    private const byte SigTdo = 0x08;
+    private const byte SigTms = 0x10;
+    private const byte FlagClkReadout = 0x80;
+    private const int DirtyJtagPacketSize = 64;
     private const int MaxXferBits = 240; // 30 bytes fits safely inside 64-byte full-speed/512-byte HS USB frames
     private readonly IUsbEndpointIo usb;
     private readonly byte epIn;
@@ -537,11 +599,13 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
                     if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
                     if (op.CaptureTdo)
                     {
-                        var rd = await usb.BulkReadAsync(epIn, chunkBytes, 5000, cancellationToken).ConfigureAwait(false);
+                        var rd = await usb.BulkReadAsync(epIn, Math.Max(DirtyJtagPacketSize, chunkBytes), 5000, cancellationToken).ConfigureAwait(false);
                         if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
                         byte[] rx = rd.Value!;
-                        int rxLen = Math.Min(chunkBytes, rx.Length);
-                        BitstreamSimd.ReverseBits(rx.AsSpan(0, rxLen), tdo.AsSpan(op.TdoOffset + (bitPos >> 3), rxLen));
+                        if (rx.Length < chunkBytes)
+                            return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("dirtyjtag_short_read",
+                                $"DirtyJTAG CMD_XFER read {rx.Length}/{chunkBytes} bytes."));
+                        BitstreamSimd.ReverseBits(rx.AsSpan(0, chunkBytes), tdo.AsSpan(op.TdoOffset + (bitPos >> 3), chunkBytes));
                     }
                     bitPos += chunkBits;
                 }
@@ -551,14 +615,18 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
                 {
                     bool tdi = ((buf.Span[op.TdiOffset + (b >> 3)] >> (b & 7)) & 1) != 0;
                     bool tms = op.ExitShiftOnLastBit && b == op.BitCount - 1;
-                    byte sig = (byte)((tdi ? SigTdi : 0) | (tms ? SigTms : 0) | (op.CaptureTdo ? SigReadTdo : 0));
-                    var wr = await usb.BulkWriteAsync(epOut, new byte[] { CmdClk, sig, 1 }, 2000, cancellationToken).ConfigureAwait(false);
+                    byte cmdByte = (byte)(CmdClk | (op.CaptureTdo ? FlagClkReadout : 0));
+                    byte sig = (byte)((tdi ? SigTdi : 0) | (tms ? SigTms : 0));
+                    var wr = await usb.BulkWriteAsync(epOut, new byte[] { cmdByte, sig, 1 }, 2000, cancellationToken).ConfigureAwait(false);
                     if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
                     if (op.CaptureTdo)
                     {
-                        var rd = await usb.BulkReadAsync(epIn, 1, 2000, cancellationToken).ConfigureAwait(false);
+                        var rd = await usb.BulkReadAsync(epIn, DirtyJtagPacketSize, 2000, cancellationToken).ConfigureAwait(false);
                         if (rd.IsFailure) return CommandResult<JtagBatchResult>.Fail(rd.Error!);
-                        if (rd.Value!.Length > 0 && (rd.Value[0] & SigTck) != 0)
+                        if (rd.Value!.Length == 0)
+                            return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("dirtyjtag_short_read",
+                                "DirtyJTAG CMD_CLK readout returned 0 bytes."));
+                        if ((rd.Value[0] & SigTdo) != 0)
                             tdo[op.TdoOffset + (b >> 3)] |= (byte)(1 << (b & 7));
                     }
                 }
@@ -578,9 +646,19 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
 /// <summary>Clean-room USB DFU 1.1 transport over <see cref="IUsbEndpointIo"/>.</summary>
 public sealed class UsbDfuTransport : IDfuTransport
 {
+    private const byte DfuDetach = 0;
     private const byte DfuDnload = 1;
     private const byte DfuGetStatus = 3;
-    private const byte DfuDetach = 0;
+    private const byte DfuClrStatus = 4;
+
+    private const byte StateDfuIdle = 2;
+    private const byte StateDfuDnloadSync = 3;
+    private const byte StateDfuDnloadBusy = 4;
+    private const byte StateDfuDnloadIdle = 5;
+    private const byte StateDfuManifestSync = 6;
+    private const byte StateDfuManifest = 7;
+    private const byte StateDfuManifestWaitReset = 8;
+    private const byte StateDfuError = 10;
 
     private readonly IUsbEndpointIo usb;
     private readonly ushort interfaceIndex;
@@ -589,6 +667,7 @@ public sealed class UsbDfuTransport : IDfuTransport
     /// <summary>Initializes a USB DFU 1.1 transport.</summary>
     public UsbDfuTransport(IUsbEndpointIo usb, ushort interfaceIndex = 0, int blockSize = 1024)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(blockSize);
         this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
         this.interfaceIndex = interfaceIndex;
         this.blockSize = blockSize;
@@ -598,32 +677,184 @@ public sealed class UsbDfuTransport : IDfuTransport
     public async ValueTask<CommandResult<Unit>> DownloadAsync(
         byte altSetting, ReadOnlyMemory<byte> payload, IProgress<ProgrammingProgress>? progress, CancellationToken cancellationToken)
     {
+        if (payload.Length > (long)ushort.MaxValue * blockSize)
+        {
+            return CommandResult<Unit>.Fail(CommandError.Validation("dfu_payload_too_large",
+                $"DFU payload length {payload.Length} exceeds maximum {ushort.MaxValue} x {blockSize}-byte blocks."));
+        }
+
         // Set alternate interface via SET_INTERFACE (0x01)
         var setAlt = await usb.ControlTransferAsync(0x01, 0x0B, altSetting, interfaceIndex, Memory<byte>.Empty, 2000, cancellationToken).ConfigureAwait(false);
         if (setAlt.IsFailure) return CommandResult<Unit>.Fail(setAlt.Error!);
 
+        var initialStatus = await GetStatusAsync(cancellationToken).ConfigureAwait(false);
+        if (initialStatus.IsFailure) return CommandResult<Unit>.Fail(initialStatus.Error!);
+        if (initialStatus.Value!.State == StateDfuError)
+        {
+            var clr = await usb.ControlTransferAsync(0x21, DfuClrStatus, 0, interfaceIndex, Memory<byte>.Empty, 2000, cancellationToken).ConfigureAwait(false);
+            if (clr.IsFailure) return CommandResult<Unit>.Fail(clr.Error!);
+        }
+
         ushort blockNum = 0;
         int offset = 0;
+        bool mutated = false;
         while (offset < payload.Length)
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            if (cancellationToken.IsCancellationRequested)
+            {
+                if (mutated)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("dfu_cancelled",
+                        $"DFU download cancelled at offset {offset}/{payload.Length}.",
+                        new RecoveryReport("flash.write", offset, payload.Length - offset, offset, "Re-run DFU download or inspect DFU status.")));
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             int len = Math.Min(blockSize, payload.Length - offset);
             byte[] block = payload.Span.Slice(offset, len).ToArray();
-            var dl = await usb.ControlTransferAsync(0x21, DfuDnload, blockNum++, interfaceIndex, block, 5000, cancellationToken).ConfigureAwait(false);
-            if (dl.IsFailure) return CommandResult<Unit>.Fail(dl.Error!);
+            mutated = true;
+            CommandResult<int> dl;
+            try
+            {
+                dl = await usb.ControlTransferAsync(0x21, DfuDnload, blockNum++, interfaceIndex, block, 5000, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("dfu_cancelled",
+                    $"DFU download cancelled while sending block at offset {offset}/{payload.Length}.",
+                    new RecoveryReport("flash.write", offset, payload.Length - offset, offset, "Re-run DFU download or inspect DFU status.")));
+            }
+            if (dl.IsFailure)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("dfu_download_failed",
+                    $"DFU download failed at offset {offset}/{payload.Length}: {dl.Error!.Message}",
+                    new RecoveryReport("flash.write", offset, payload.Length - offset, offset, "Re-run DFU download or inspect DFU status.")));
+            }
 
-            var status = await GetStatusAsync(cancellationToken).ConfigureAwait(false);
-            if (status.IsFailure) return CommandResult<Unit>.Fail(status.Error!);
-            if (status.Value!.Status != 0)
-                return CommandResult<Unit>.Fail(CommandError.Execution("dfu_device_error", $"DFU returned error status 0x{status.Value.Status:X2}."));
+            var pollRes = await PollUntilStatesAsync(
+                waitingStates: [StateDfuDnloadSync, StateDfuDnloadBusy],
+                targetStates: [StateDfuDnloadIdle],
+                offset,
+                payload.Length - offset,
+                offset,
+                mutated,
+                cancellationToken).ConfigureAwait(false);
+            if (pollRes.IsFailure) return CommandResult<Unit>.Fail(pollRes.Error!);
 
             offset += len;
             progress?.Report(new ProgrammingProgress(OperationPhase.Writing, offset, payload.Length, $"DFU transferred {offset}/{payload.Length}"));
         }
 
-        // Zero-length DFU_DNLOAD terminates download phase
-        var end = await usb.ControlTransferAsync(0x21, DfuDnload, blockNum, interfaceIndex, Memory<byte>.Empty, 5000, cancellationToken).ConfigureAwait(false);
-        return end.IsFailure ? CommandResult<Unit>.Fail(end.Error!) : CommandResult<Unit>.Ok(Unit.Value);
+        // Zero-length DFU_DNLOAD terminates download phase and begins manifestation
+        CommandResult<int> end;
+        try
+        {
+            end = await usb.ControlTransferAsync(0x21, DfuDnload, blockNum, interfaceIndex, Memory<byte>.Empty, 5000, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (mutated)
+        {
+            return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("dfu_manifest_cancelled",
+                "DFU download cancelled while triggering manifestation.",
+                new RecoveryReport("flash.write", 0, payload.Length, payload.Length, "Verify DFU device state before retrying.")));
+        }
+        if (end.IsFailure)
+        {
+            return CommandResult<Unit>.Fail(mutated
+                ? CommandError.UnknownOutcome("dfu_manifest_trigger_failed", $"DFU manifestation EOF failed: {end.Error!.Message}",
+                    new RecoveryReport("flash.write", 0, payload.Length, payload.Length, "Verify DFU device state before retrying."))
+                : end.Error!);
+        }
+
+        var manifestRes = await PollUntilStatesAsync(
+            waitingStates: [StateDfuManifestSync, StateDfuManifest],
+            targetStates: [StateDfuIdle, StateDfuManifestWaitReset],
+            0,
+            payload.Length,
+            payload.Length,
+            mutated,
+            cancellationToken).ConfigureAwait(false);
+        return manifestRes.IsFailure ? CommandResult<Unit>.Fail(manifestRes.Error!) : CommandResult<Unit>.Ok(Unit.Value);
+    }
+
+    private async ValueTask<CommandResult<DfuStatus>> PollUntilStatesAsync(
+        byte[] waitingStates,
+        byte[] targetStates,
+        long affectedOffset,
+        long affectedLength,
+        long? lastConfirmed,
+        bool mutated,
+        CancellationToken cancellationToken)
+    {
+        TimeSpan budget = TimeSpan.FromSeconds(120);
+        long started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            CommandResult<DfuStatus> statusRes;
+            try
+            {
+                statusRes = await GetStatusAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (mutated)
+            {
+                return CommandResult<DfuStatus>.Fail(CommandError.UnknownOutcome("dfu_cancelled",
+                    "DFU operation cancelled while polling DFU_GETSTATUS after flash mutation.",
+                    new RecoveryReport("flash.write", affectedOffset, affectedLength, lastConfirmed, "Inspect DFU status before retrying.")));
+            }
+            if (statusRes.IsFailure)
+            {
+                return mutated
+                    ? CommandResult<DfuStatus>.Fail(CommandError.UnknownOutcome(statusRes.Error!.Code, statusRes.Error.Message,
+                        new RecoveryReport("flash.write", affectedOffset, affectedLength, lastConfirmed, "Inspect DFU status before retrying.")))
+                    : statusRes;
+            }
+
+            DfuStatus status = statusRes.Value!;
+            if (status.Status != 0)
+            {
+                var err = CommandError.Execution("dfu_device_error", $"DFU returned error status 0x{status.Status:X2} (state={status.State}).");
+                return CommandResult<DfuStatus>.Fail(mutated
+                    ? CommandError.UnknownOutcome(err.Code, err.Message,
+                        new RecoveryReport("flash.write", affectedOffset, affectedLength, lastConfirmed, "Clear DFU error and verify device memory before retrying."))
+                    : err);
+            }
+
+            if (Array.IndexOf(targetStates, status.State) >= 0)
+                return statusRes;
+
+            if (Array.IndexOf(waitingStates, status.State) >= 0)
+            {
+                if (Stopwatch.GetElapsedTime(started) >= budget)
+                {
+                    var timeoutErr = CommandError.Execution("dfu_poll_timeout",
+                        $"DFU did not reach expected state within {budget.TotalSeconds:0}s.");
+                    return CommandResult<DfuStatus>.Fail(mutated
+                        ? CommandError.UnknownOutcome(timeoutErr.Code, timeoutErr.Message,
+                            new RecoveryReport("flash.write", affectedOffset, affectedLength, lastConfirmed, "Inspect DFU device status before retrying."))
+                        : timeoutErr);
+                }
+
+                int delayMs = Math.Clamp(status.PollTimeoutMs, 1, 30_000);
+                try
+                {
+                    await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (mutated)
+                {
+                    return CommandResult<DfuStatus>.Fail(CommandError.UnknownOutcome("dfu_cancelled",
+                        "DFU operation cancelled while waiting bwPollTimeout after flash mutation.",
+                        new RecoveryReport("flash.write", affectedOffset, affectedLength, lastConfirmed, "Inspect DFU status before retrying.")));
+                }
+                continue;
+            }
+
+            var stateErr = CommandError.Execution("dfu_unexpected_state",
+                $"DFU entered unexpected state {status.State} while awaiting state transition.");
+            return CommandResult<DfuStatus>.Fail(mutated
+                ? CommandError.UnknownOutcome(stateErr.Code, stateErr.Message,
+                    new RecoveryReport("flash.write", affectedOffset, affectedLength, lastConfirmed, "Inspect DFU state before retrying."))
+                : stateErr);
+        }
     }
 
     /// <inheritdoc />
@@ -632,6 +863,11 @@ public sealed class UsbDfuTransport : IDfuTransport
         byte[] buf = new byte[6];
         var res = await usb.ControlTransferAsync(0xA1, DfuGetStatus, 0, interfaceIndex, buf, 2000, cancellationToken).ConfigureAwait(false);
         if (res.IsFailure) return CommandResult<DfuStatus>.Fail(res.Error!);
+        if (res.Value < 6)
+        {
+            return CommandResult<DfuStatus>.Fail(CommandError.Execution("dfu_short_status",
+                $"DFU_GETSTATUS returned {res.Value} bytes (expected 6)."));
+        }
         int pollMs = buf[1] | (buf[2] << 8) | (buf[3] << 16);
         return CommandResult<DfuStatus>.Ok(new DfuStatus(buf[0], pollMs, buf[4]));
     }

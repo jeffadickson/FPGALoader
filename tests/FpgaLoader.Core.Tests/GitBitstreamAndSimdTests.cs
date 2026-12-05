@@ -149,11 +149,20 @@ public sealed class GitBitstreamAndSimdTests : IDisposable
         Assert.True(patchRes.IsSuccess, patchRes.Error?.Message);
 
         // Stream via Bounded Channel and assert preserved 0xA5 prefix + patched suffix
-        var ch = Channel.CreateBounded<byte[]>(4);
+        var ch = Channel.CreateBounded<(byte[] Buffer, int Length)>(4);
         var producer = engine.StreamReadToChannelAsync(geom, 0x1000, 64, ch.Writer, null, CancellationToken.None);
         using var ms = new MemoryStream();
-        await foreach (var chunk in ch.Reader.ReadAllAsync())
-            ms.Write(chunk);
+        await foreach (var (buffer, length) in ch.Reader.ReadAllAsync())
+        {
+            try
+            {
+                ms.Write(buffer, 0, length);
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
         var prodRes = await producer;
         Assert.True(prodRes.IsSuccess, prodRes.Error?.Message);
 
@@ -211,7 +220,7 @@ public sealed class GitBitstreamAndSimdTests : IDisposable
     }
 
     [Fact]
-    public async Task Ch347Transport_UsesCmdBitOpRead_0xD1_WhenCapturingTdo()
+    public async Task Ch347Transport_UsesCmdBitOpRead_0xD2_WhenCapturingTdo()
     {
         var mockUsb = new RecordingUsbIo();
         var ch347 = new Ch347JtagTransport(mockUsb);
@@ -220,8 +229,10 @@ public sealed class GitBitstreamAndSimdTests : IDisposable
         var res = await ch347.ExecuteBatchAsync(b.Build(), CancellationToken.None);
         Assert.True(res.IsSuccess, res.Error?.Message);
 
-        // TMS state-move uses write-only 0xD2; Shift-DR remainder/exit bits with captureTdo=true use 0xD1 (CmdBitOpRead)
+        // TMS state-move uses write-only 0xD1; bulk Shift-DR readback uses 0xD4 and bit-level tail readback uses 0xD2.
         Assert.Contains(mockUsb.Writes, pkt => pkt.Length > 0 && pkt[0] == 0xD1);
+        Assert.Contains(mockUsb.Writes, pkt => pkt.Length > 0 && pkt[0] == 0xD4);
+        Assert.Contains(mockUsb.Writes, pkt => pkt.Length > 0 && pkt[0] == 0xD2);
     }
 
     private sealed class RecordingUsbIo : IUsbEndpointIo

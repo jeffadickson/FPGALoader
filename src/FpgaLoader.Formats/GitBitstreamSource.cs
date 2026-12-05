@@ -135,6 +135,13 @@ public static class GitBitstreamSource
                 $"Git repository '{repoRoot}' lies outside allowed workspace '{workDir}'."));
         }
 
+        if (restrictRepoRootToWorkingDirectory)
+        {
+            var dotGitCheck = ValidateDotGitSafe(repoRoot, workDir);
+            if (dotGitCheck.IsFailure)
+                return CommandResult<GitBlobResult>.Fail(dotGitCheck.Error!);
+        }
+
         var shaRes = await RunGitTextAsync(
                 repoRoot,
                 ["rev-parse", "--verify", "--end-of-options", $"{parsed.Value!.Revision}^{{commit}}"],
@@ -147,6 +154,24 @@ public static class GitBitstreamSource
         }
 
         string commitSha = shaRes.Value!.Trim();
+        var treeRes = await RunGitTextAsync(
+                repoRoot,
+                ["ls-tree", "-z", commitSha, "--", parsed.Value.RepoRelativePath],
+                cancellationToken)
+            .ConfigureAwait(false);
+        if (treeRes.IsFailure || string.IsNullOrEmpty(treeRes.Value))
+        {
+            return CommandResult<GitBlobResult>.Fail(CommandError.Validation("git_object_not_found",
+                $"Git tree entry '{commitSha}:{parsed.Value.RepoRelativePath}' could not be found."));
+        }
+        // Format: "<mode> <type> <sha>\t<path>\0" -> require regular file mode 100644 or 100755 (reject 120000 symlinks / 160000 gitlinks)
+        if (!treeRes.Value.StartsWith("100644 blob ", StringComparison.Ordinal) &&
+            !treeRes.Value.StartsWith("100755 blob ", StringComparison.Ordinal))
+        {
+            return CommandResult<GitBlobResult>.Fail(CommandError.Validation("git_object_not_blob",
+                $"Git tree entry '{parsed.Value.RepoRelativePath}' must be a regular file blob (not a symlink or submodule)."));
+        }
+
         string objectSpec = $"{commitSha}:{parsed.Value.RepoRelativePath}";
 
         var sizeRes = await RunGitTextAsync(
@@ -201,8 +226,176 @@ public static class GitBitstreamSource
         string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(allowedRoot));
         string cand = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidatePath));
         StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string prefix = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
         return string.Equals(cand, root, cmp)
-            || cand.StartsWith(root + Path.DirectorySeparatorChar, cmp);
+            || cand.StartsWith(prefix, cmp);
+    }
+
+    private static bool HasAnyReparsePointBetween(string workDir, string targetPath)
+    {
+        string? cur = Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetPath));
+        string normWork = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workDir));
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        while (!string.IsNullOrEmpty(cur))
+        {
+            try
+            {
+                FileAttributes attrs = File.GetAttributes(cur);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    return true;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // Non-existent intermediate path
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return true;
+            }
+
+            if (string.Equals(cur, normWork, cmp))
+                break;
+            cur = Path.GetDirectoryName(cur);
+        }
+        return false;
+    }
+
+    private static bool TryReadBoundedSmallText(string path, int maxBytes, out string text)
+    {
+        text = string.Empty;
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(path);
+            if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0)
+                return false;
+
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            byte[] buf = new byte[maxBytes];
+            int total = 0;
+            while (total < buf.Length)
+            {
+                int n = fs.Read(buf, total, buf.Length - total);
+                if (n == 0) break;
+                total += n;
+            }
+            if (fs.ReadByte() != -1)
+                return false;
+
+            text = System.Text.Encoding.UTF8.GetString(buf, 0, total);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsReparseOrUnsafeSpecial(string path)
+    {
+        try
+        {
+            FileAttributes attrs = File.GetAttributes(path);
+            return (attrs & (FileAttributes.ReparsePoint | FileAttributes.Device)) != 0;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static CommandResult<Unit> ValidateDotGitSafe(string repoRoot, string workDir)
+    {
+        if (HasAnyReparsePointBetween(workDir, repoRoot))
+        {
+            return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                $"Repository root '{repoRoot}' or ancestor directory is a reparse point / symlink."));
+        }
+
+        string dotGit = Path.Combine(repoRoot, ".git");
+        string? resolvedGitDir = null;
+        if (Directory.Exists(dotGit))
+        {
+            if (IsReparseOrUnsafeSpecial(dotGit))
+            {
+                return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                    $"Repository '.git' directory '{dotGit}' is a reparse point / symlink."));
+            }
+            resolvedGitDir = dotGit;
+        }
+        else if (File.Exists(dotGit))
+        {
+            if (IsReparseOrUnsafeSpecial(dotGit) || !TryReadBoundedSmallText(dotGit, 4096, out string text))
+            {
+                return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                    $"Repository '.git' pointer '{dotGit}' is unsafe or unreadable."));
+            }
+            string trimmed = text.Trim();
+            if (trimmed.StartsWith("gitdir:", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawTarget = trimmed["gitdir:".Length..].Trim();
+                string fullTarget = Path.GetFullPath(Path.IsPathRooted(rawTarget) ? rawTarget : Path.Combine(repoRoot, rawTarget));
+                if (!IsSameOrSubPath(workDir, fullTarget) || HasAnyReparsePointBetween(workDir, fullTarget))
+                {
+                    return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                        $"Git pointer '.git' targets '{fullTarget}' outside allowed workspace '{workDir}'."));
+                }
+                resolvedGitDir = fullTarget;
+            }
+        }
+
+        if (resolvedGitDir is not null)
+        {
+            string objectsDir = Path.Combine(resolvedGitDir, "objects");
+            string objectsInfoDir = Path.Combine(objectsDir, "info");
+            if (IsReparseOrUnsafeSpecial(objectsDir) || IsReparseOrUnsafeSpecial(objectsInfoDir))
+            {
+                return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                    $"Git objects directory inside '{resolvedGitDir}' is a reparse point / symlink."));
+            }
+
+            string commonDirFile = Path.Combine(resolvedGitDir, "commondir");
+            if (File.Exists(commonDirFile))
+            {
+                if (!TryReadBoundedSmallText(commonDirFile, 4096, out string commonRaw))
+                {
+                    return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                        $"Git 'commondir' at '{commonDirFile}' is unsafe or unreadable."));
+                }
+                string commonTrimmed = commonRaw.Trim();
+                string commonTarget = Path.GetFullPath(Path.IsPathRooted(commonTrimmed) ? commonTrimmed : Path.Combine(resolvedGitDir, commonTrimmed));
+                if (!IsSameOrSubPath(workDir, commonTarget) || HasAnyReparsePointBetween(workDir, commonTarget))
+                {
+                    return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                        $"Git 'commondir' targets '{commonTarget}' outside allowed workspace '{workDir}'."));
+                }
+            }
+
+            string alternatesFile = Path.Combine(objectsInfoDir, "alternates");
+            if (File.Exists(alternatesFile))
+            {
+                if (!TryReadBoundedSmallText(alternatesFile, 16384, out string alternatesText))
+                {
+                    return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                        $"Git alternates file '{alternatesFile}' is unsafe or unreadable."));
+                }
+                foreach (string line in alternatesText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (line.StartsWith('#')) continue;
+                    string altTarget = Path.GetFullPath(Path.IsPathRooted(line) ? line : Path.Combine(objectsDir, line));
+                    if (!IsSameOrSubPath(workDir, altTarget) || HasAnyReparsePointBetween(workDir, altTarget))
+                    {
+                        return CommandResult<Unit>.Fail(CommandError.Authorization("git_repo_outside_workspace",
+                            $"Git alternate object store '{altTarget}' resolves outside allowed workspace '{workDir}'."));
+                    }
+                }
+            }
+        }
+        return CommandResult<Unit>.Ok(Unit.Value);
     }
 
     private static ProcessStartInfo CreateGitStartInfo(string workDir, IReadOnlyList<string> args)
@@ -216,6 +409,15 @@ public static class GitBitstreamSource
             RedirectStandardInput = false,
             CreateNoWindow = true,
         };
+        foreach (string envKey in new[]
+        {
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"
+        })
+        {
+            psi.Environment.Remove(envKey);
+        }
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
         psi.Environment["GIT_PAGER"] = string.Empty;
         psi.Environment["GCM_INTERACTIVE"] = "never";

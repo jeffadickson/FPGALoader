@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using FpgaLoader.Abstractions.Commands;
 
 namespace FpgaLoader.Formats;
 
@@ -45,22 +46,87 @@ public sealed record ParsedImage(
     ushort? Checksum16 = null)
 {
     /// <summary>Total payload bytes across all segments.</summary>
-    public long TotalBytes => Segments.Sum(s => (long)s.Data.Length);
+    public long TotalBytes
+    {
+        get
+        {
+            long sum = 0;
+            foreach (var seg in Segments)
+                sum += seg.Data.Length;
+            return sum;
+        }
+    }
+
+    /// <summary>Flattens segments into a contiguous byte image, validating overlaps and span limits.</summary>
+    public bool TryToContiguousBytes(out byte[] bytes, out CommandError? error, long maxBytes = 64L * 1024 * 1024)
+    {
+        if (Segments.Count == 0)
+        {
+            bytes = [];
+            error = null;
+            return true;
+        }
+
+        if (Segments.Count == 1)
+        {
+            bytes = Segments[0].Data;
+            error = null;
+            return true;
+        }
+
+        var sorted = Segments.OrderBy(s => s.BaseAddress).ToArray();
+        ulong minBase = sorted[0].BaseAddress;
+        ulong maxEnd = minBase;
+        for (int i = 0; i < sorted.Length; i++)
+        {
+            ulong start = sorted[i].BaseAddress;
+            ulong end = start + (ulong)sorted[i].Data.Length;
+            if (i > 0)
+            {
+                ulong prevEnd = sorted[i - 1].BaseAddress + (ulong)sorted[i - 1].Data.Length;
+                if (start < prevEnd)
+                {
+                    bytes = [];
+                    error = CommandError.Validation("overlapping_image_segments",
+                        $"Image segment at 0x{start:X} overlaps preceding segment ending at 0x{prevEnd:X}.");
+                    return false;
+                }
+            }
+            if (end > maxEnd)
+                maxEnd = end;
+        }
+
+        ulong span = maxEnd - minBase;
+        if (span > (ulong)maxBytes || span > int.MaxValue)
+        {
+            bytes = [];
+            error = CommandError.Validation("image_span_too_large",
+                $"Flattened multi-segment span ({span} bytes) exceeds bounded limit {maxBytes} bytes.");
+            return false;
+        }
+
+        byte[] buffer = new byte[(int)span];
+        ulong cursor = minBase;
+        foreach (var seg in sorted)
+        {
+            if (seg.BaseAddress > cursor)
+                buffer.AsSpan((int)(cursor - minBase), (int)(seg.BaseAddress - cursor)).Fill(0xFF);
+            int dstOffset = (int)(seg.BaseAddress - minBase);
+            seg.Data.CopyTo(buffer, dstOffset);
+            cursor = (ulong)seg.BaseAddress + (ulong)seg.Data.Length;
+        }
+
+        bytes = buffer;
+        error = null;
+        return true;
+    }
 
     /// <summary>Flattens segments when a single contiguous image is expected (e.g., SRAM load).</summary>
     public byte[] ToContiguousBytes()
     {
-        if (Segments.Count == 1)
-            return Segments[0].Data;
-        var total = checked((int)TotalBytes);
-        var buffer = new byte[total];
-        int offset = 0;
-        foreach (var seg in Segments)
-        {
-            seg.Data.CopyTo(buffer, offset);
-            offset += seg.Data.Length;
-        }
-        return buffer;
+        if (!TryToContiguousBytes(out byte[] bytes, out CommandError? error))
+            throw new InvalidOperationException(error!.Message);
+        return bytes;
     }
 
     /// <summary>Computes lowercase hex SHA-256 over one or more segments without extra heap buffers for single segments.</summary>

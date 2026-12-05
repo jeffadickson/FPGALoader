@@ -51,18 +51,21 @@ public sealed class CommandRegistry
         entries.Values.Select(e => e.Descriptor).OrderBy(d => d.Id, StringComparer.Ordinal).ToArray();
 
     /// <summary>Looks up a descriptor by stable command ID.</summary>
-    public CommandDescriptor? Find(string id) =>
-        entries.TryGetValue(id, out var entry) ? entry.Descriptor : null;
+    public CommandDescriptor? Find(string? id) =>
+        string.IsNullOrWhiteSpace(id) ? null : entries.TryGetValue(id, out var entry) ? entry.Descriptor : null;
 
     /// <summary>Dispatches a registered typed command by ID.</summary>
     public Task<CommandResult<TResponse>> ExecuteAsync<TRequest, TResponse>(
-        string id, TRequest request, CancellationToken cancellationToken)
+        string? id, TRequest request, CancellationToken cancellationToken)
     {
-        if (!entries.TryGetValue(id, out var entry))
+        if (string.IsNullOrWhiteSpace(id) || !entries.TryGetValue(id, out var entry))
             return Task.FromResult(CommandResult<TResponse>.Fail("unknown_command", $"No command '{id}' is registered.", "validate"));
+        if (request is null)
+            return Task.FromResult(CommandResult<TResponse>.Fail("invalid_request", $"Command '{id}' requires a non-null request payload.", "validate"));
         if (entry.Handler is not ITypedCommand<TRequest, TResponse> typed)
             return Task.FromResult(CommandResult<TResponse>.Fail("invalid_command_signature",
                 $"Command '{id}' does not accept {typeof(TRequest).Name} -> {typeof(TResponse).Name}.", "validate"));
+        cancellationToken.ThrowIfCancellationRequested();
         return typed.ExecuteAsync(request, cancellationToken);
     }
 }

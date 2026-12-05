@@ -105,7 +105,74 @@ public sealed class HedgehogFormatAndMemoryTests
             lMs.Write(payload);
 
             var lParsed = LatticeBitParser.Parse(lMs.ToArray());
-            return lParsed.IsSuccess;
+            byte[] expectedLattice = [0xBD, 0xB3, .. payload];
+            return lParsed.IsSuccess &&
+                   lParsed.Value!.TargetPartHint == "LFE5U-25F" &&
+                   lParsed.Value.ToContiguousBytes().AsSpan().SequenceEqual(expectedLattice);
+        }
+    }
+
+    [Fact]
+    public void GowinFsAndAlteraPof_RoundTripArbitraryPayloads()
+    {
+        var gen = HGen.Byte(HRange.Constant((byte)0, (byte)255)).Array(HRange.Constant(1, 256));
+        var prop = from payload in gen.ForAll()
+                   select VerifyGowinAndPof(payload);
+        prop.Check(Config);
+
+        static bool VerifyGowinAndPof(byte[] payload)
+        {
+            // Gowin .fs ASCII bit-string lines
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("//Part Number: GW2A-LV18PG256C8/I7");
+            foreach (byte b in payload)
+                sb.AppendLine(Convert.ToString(b, 2).PadLeft(8, '0'));
+            var gRes = GowinFsParser.Parse(System.Text.Encoding.ASCII.GetBytes(sb.ToString()));
+            if (!gRes.IsSuccess || !gRes.Value!.ToContiguousBytes().AsSpan().SequenceEqual(payload))
+                return false;
+
+            // Altera .pof container with part packet + data packet
+            using var ms = new MemoryStream();
+            ms.Write("POF\0"u8);
+            Span<byte> hdr = stackalloc byte[6];
+            BinaryPrimitives.WriteUInt16LittleEndian(hdr[..2], 1); // version
+            BinaryPrimitives.WriteUInt32LittleEndian(hdr[2..6], 2); // 2 packets
+            ms.Write(hdr);
+
+            byte[] partBytes = "EP4CE22\0"u8.ToArray();
+            WritePofPacket(ms, 0x0001, partBytes);
+            WritePofPacket(ms, 0x0011, payload);
+
+            var pRes = AlteraPofParser.Parse(ms.ToArray());
+            return pRes.IsSuccess &&
+                   pRes.Value!.TargetPartHint == "EP4CE22" &&
+                   pRes.Value.ToContiguousBytes().AsSpan().SequenceEqual(payload);
+        }
+
+        static void WritePofPacket(MemoryStream ms, ushort tag, byte[] body)
+        {
+            Span<byte> pHdr = stackalloc byte[6];
+            BinaryPrimitives.WriteUInt16LittleEndian(pHdr[..2], tag);
+            BinaryPrimitives.WriteUInt32LittleEndian(pHdr[2..6], (uint)body.Length);
+            ms.Write(pHdr);
+            ms.Write(body);
+        }
+    }
+
+    [Fact]
+    public void SfdpAndCfiBinaryParsers_NeverThrowOnFuzzedTables()
+    {
+        var gen = HGen.Byte(HRange.Constant((byte)0, (byte)255)).Array(HRange.Constant(0, 256));
+        var prop = from bytes in gen.ForAll()
+                   select VerifyNoThrow(bytes);
+        prop.Check(Config);
+
+        static bool VerifyNoThrow(byte[] bytes)
+        {
+            var r1 = SfdpParser.Parse(bytes);
+            var r2 = BpiFlashEngine.ParseCfiQuery(bytes);
+            return (r1.IsSuccess ? r1.Value!.SizeBytes > 0 : r1.Error is not null) &&
+                   (r2.IsSuccess ? r2.Value!.EraseRegions.Count > 0 && r2.Value.SizeBytes > 0 : r2.Error is not null);
         }
     }
 
@@ -113,8 +180,8 @@ public sealed class HedgehogFormatAndMemoryTests
     public void SpiFlash_UnalignedWritesPreserveAdjacentBytesInSector()
     {
         var gen =
-            from offset in HGen.Int32(HRange.Constant(0, 4096 * 2 - 256))
-            from data in HGen.Byte(HRange.Constant((byte)0, (byte)255)).Array(HRange.Constant(1, 256))
+            from offset in HGen.Int32(HRange.Constant(0, 4096 * 3 - 512))
+            from data in HGen.Byte(HRange.Constant((byte)0, (byte)255)).Array(HRange.Constant(1, 512))
             select (offset, data);
 
         var prop = from item in gen.ForAll()
@@ -127,18 +194,18 @@ public sealed class HedgehogFormatAndMemoryTests
             var engine = new SpiFlashEngine(flash, HardwareCatalog.Default);
             var geom = engine.DetectAsync(CancellationToken.None).AsTask().GetAwaiter().GetResult().Value!;
 
-            byte[] sentinel = Enumerable.Repeat((byte)0xA5, 8192).ToArray();
+            byte[] sentinel = Enumerable.Repeat((byte)0xA5, 4096 * 3).ToArray();
             if (engine.WriteAndVerifyAsync(geom, 0, sentinel, false, false, false, null, CancellationToken.None).AsTask().GetAwaiter().GetResult().IsFailure)
                 return false;
 
             var wr = engine.WriteAndVerifyAsync(geom, offset, data, false, false, true, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
             if (wr.IsFailure) return false;
 
-            var rb = engine.ReadAsync(geom, 0, 8192, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
+            var rb = engine.ReadAsync(geom, 0, sentinel.Length, null, CancellationToken.None).AsTask().GetAwaiter().GetResult();
             if (rb.IsFailure) return false;
             byte[] all = rb.Value!;
 
-            for (int i = 0; i < 8192; i++)
+            for (int i = 0; i < sentinel.Length; i++)
             {
                 byte expected = (i >= offset && i < offset + data.Length) ? data[i - offset] : (byte)0xA5;
                 if (all[i] != expected)

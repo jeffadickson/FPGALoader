@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Threading.Channels;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
@@ -150,21 +151,35 @@ public sealed class SpiFlashEngine
             .Ensure(g => !(g.SizeBytes > 16 * 1024 * 1024 && !g.Supports4ByteAddressing),
                 g => CommandError.Validation("flash_4byte_unsupported",
                     $"Flash exceeds 16 MiB ({g.SizeBytes} bytes) but does not declare 4-byte addressing."))
-            .Map(g =>
+            .Bind(g =>
             {
-                var erases = new List<(long Address, int SizeBytes, byte Opcode)>();
-                if (!bulkErase)
+                try
                 {
-                    long sectorSize = g.SectorSizeBytes;
-                    long firstSector = (offset / sectorSize) * sectorSize;
-                    long end = checked(offset + payloadBytes);
-                    for (long addr = firstSector; addr < end; addr += sectorSize)
-                        erases.Add((addr, (int)sectorSize, g.SectorEraseOpcode));
-                }
+                    var erases = new List<(long Address, int SizeBytes, byte Opcode)>();
+                    if (!bulkErase)
+                    {
+                        long sectorSize = g.SectorSizeBytes;
+                        long firstSector = (offset / sectorSize) * sectorSize;
+                        long end = checked(offset + payloadBytes);
+                        long sectorCount = checked((end - firstSector + sectorSize - 1) / sectorSize);
+                        if (sectorCount > 262_144)
+                        {
+                            return new Result<SpiFlashWritePlan, CommandError>(CommandError.Validation("flash_plan_too_large",
+                                $"Erase plan exceeds maximum 262144 sectors ({sectorCount})."));
+                        }
+                        for (long addr = firstSector; addr < end; addr += sectorSize)
+                            erases.Add((addr, checked((int)sectorSize), g.SectorEraseOpcode));
+                    }
 
-                long pageCount = checked((payloadBytes + g.PageSizeBytes - 1) / g.PageSizeBytes);
-                int pages = checked((int)Math.Min(int.MaxValue, pageCount));
-                return new SpiFlashWritePlan(offset, payloadBytes, bulkErase, erases, pages);
+                    long pageCount = checked((payloadBytes + g.PageSizeBytes - 1) / g.PageSizeBytes);
+                    int pages = checked((int)Math.Min(int.MaxValue, pageCount));
+                    return new Result<SpiFlashWritePlan, CommandError>(new SpiFlashWritePlan(offset, payloadBytes, bulkErase, erases, pages));
+                }
+                catch (OverflowException ex)
+                {
+                    return new Result<SpiFlashWritePlan, CommandError>(CommandError.Validation("flash_plan_overflow",
+                        $"Flash write plan arithmetic overflow: {ex.Message}"));
+                }
             });
 
         return CommandResult<SpiFlashWritePlan>.FromRailwayResult(res);
@@ -224,13 +239,14 @@ public sealed class SpiFlashEngine
 
     /// <summary>
     /// Streams flash chunks into a bounded <see cref="ChannelWriter{T}"/> for overlapped I/O and hashing.
+    /// Buffers are rented from <see cref="System.Buffers.ArrayPool{T}.Shared"/>; consumers must return each buffer in a finally block.
     /// Always completes the writer upon completion, failure, or cancellation.
     /// </summary>
     public async Task<CommandResult<Unit>> StreamReadToChannelAsync(
         SpiFlashGeometry geometry,
         long offset,
         int length,
-        ChannelWriter<byte[]> writer,
+        ChannelWriter<(byte[] Buffer, int Length)> writer,
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -271,8 +287,20 @@ public sealed class SpiFlashEngine
                         $"SPI read at 0x{offset + done:X} returned {rx.Value.Length} bytes, expected {chunk}."));
                 }
 
-                byte[] slice = rx.Value.Length == chunk ? rx.Value : rx.Value.AsSpan(0, chunk).ToArray();
-                await writer.WriteAsync(slice, cancellationToken).ConfigureAwait(false);
+                byte[] rented = System.Buffers.ArrayPool<byte>.Shared.Rent(chunk);
+                bool handedOff = false;
+                try
+                {
+                    rx.Value.AsSpan(0, chunk).CopyTo(rented);
+                    await writer.WriteAsync((rented, chunk), cancellationToken).ConfigureAwait(false);
+                    handedOff = true;
+                }
+                finally
+                {
+                    if (!handedOff)
+                        System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+                }
+
                 done += chunk;
                 progress?.Report(new ProgrammingProgress(OperationPhase.Dumping, done, length, $"Reading flash {done}/{length} bytes"));
             }
@@ -295,62 +323,106 @@ public sealed class SpiFlashEngine
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
+        bool protectionMutated = false;
         if (unprotectFirst)
         {
             var unprot = await SetProtectionAsync(geometry, protect: false, cancellationToken).ConfigureAwait(false);
             if (unprot.IsFailure) return unprot;
+            protectionMutated = true;
         }
 
         if (plan.BulkErase)
         {
-            var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (wren.IsFailure) return CommandResult<Unit>.Fail(wren.Error!);
-            var bulk = await spi.TransferAsync(CmdBulkEraseBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (bulk.IsFailure)
+            bool bulkDispatched = false;
+            try
             {
-                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_bulk_erase_ambiguous",
-                    $"Bulk erase failed after command dispatch: {bulk.Error!.Message}",
-                    new RecoveryReport("flash.erase", 0, geometry.SizeBytes, null,
-                        "Inspect flash contents via dump/detect before retrying bulk erase.")));
+                var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (wren.IsFailure)
+                {
+                    return protectionMutated
+                        ? CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_erase_ambiguous",
+                            $"Bulk erase write-enable failed after unprotecting flash: {wren.Error!.Message}",
+                            new RecoveryReport("flash.erase", 0, geometry.SizeBytes, null,
+                                "Block protection was modified; inspect status/contents before retrying.")))
+                        : CommandResult<Unit>.Fail(wren.Error!);
+                }
+
+                bulkDispatched = true;
+                var bulk = await spi.TransferAsync(CmdBulkEraseBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (bulk.IsFailure)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_bulk_erase_ambiguous",
+                        $"Bulk erase failed after command dispatch: {bulk.Error!.Message}",
+                        new RecoveryReport("flash.erase", 0, geometry.SizeBytes, null,
+                            "Inspect flash contents via dump/detect before retrying bulk erase.")));
+                }
+
+                var wait = await WaitReadyAsync("flash.erase", 0, geometry.SizeBytes, null, cancellationToken, TimeSpan.FromSeconds(180)).ConfigureAwait(false);
+                if (wait.IsFailure) return wait;
+                progress?.Report(new ProgrammingProgress(OperationPhase.Erasing, 1, 1, "Bulk erase complete"));
+                return CommandResult<Unit>.Ok(Unit.Value);
             }
-            var wait = await WaitReadyAsync("flash.erase", 0, geometry.SizeBytes, null, cancellationToken).ConfigureAwait(false);
-            if (wait.IsFailure) return wait;
-            progress?.Report(new ProgrammingProgress(OperationPhase.Erasing, 1, 1, "Bulk erase complete"));
-            return CommandResult<Unit>.Ok(Unit.Value);
+            catch (OperationCanceledException) when (bulkDispatched || protectionMutated)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_bulk_erase_cancelled",
+                    "Bulk erase cancelled after mutating flash state.",
+                    new RecoveryReport("flash.erase", 0, geometry.SizeBytes, null,
+                        "Inspect flash contents and status register before retrying bulk erase.")));
+            }
         }
 
         bool use4B = plan.Offset + plan.PayloadBytes > 16 * 1024 * 1024;
         bool entered4B = false;
         if (use4B)
         {
-            var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (enter4B.IsFailure) return CommandResult<Unit>.Fail(enter4B.Error!);
-            entered4B = true;
+            try
+            {
+                var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                if (enter4B.IsFailure)
+                    return UnknownIfMutated(protectionMutated ? 0 : null, "flash.erase", plan.Offset, plan.PayloadBytes, enter4B.Error!);
+                entered4B = true;
+            }
+            catch (OperationCanceledException) when (protectionMutated)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_erase_cancelled",
+                    "Flash erase cancelled after clearing block protection.",
+                    new RecoveryReport("flash.erase", plan.Offset, plan.PayloadBytes, null,
+                        "Block protection was modified; inspect status/contents before retrying.")));
+            }
         }
 
         long? lastConfirmed = null;
+        bool sectorDispatched = false;
+        long currentSectorAddr = plan.Offset;
+        long currentSectorSize = plan.PayloadBytes;
         try
         {
             for (int i = 0; i < plan.EraseOperations.Count; i++)
             {
                 if (cancellationToken.IsCancellationRequested)
                 {
-                    if (lastConfirmed.HasValue)
+                    if (lastConfirmed.HasValue || protectionMutated)
                     {
                         return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_erase_cancelled",
-                            $"Sector erase cancelled after erasing up to 0x{lastConfirmed.Value:X}.",
-                            new RecoveryReport("flash.erase", lastConfirmed.Value, plan.PayloadBytes, lastConfirmed,
-                                "Inspect partially erased sectors before retrying.")));
+                            lastConfirmed.HasValue
+                                ? $"Sector erase cancelled after erasing up to 0x{lastConfirmed.Value:X}."
+                                : "Sector erase cancelled after clearing block protection.",
+                            new RecoveryReport("flash.erase", lastConfirmed ?? plan.Offset, plan.PayloadBytes, lastConfirmed,
+                                "Inspect flash status and partially erased sectors before retrying.")));
                     }
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
                 var (addr, size, opcode) = plan.EraseOperations[i];
+                currentSectorAddr = addr;
+                currentSectorSize = size;
+                byte eraseOpcode = use4B ? To4ByteEraseOpcode(opcode) : opcode;
                 var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
                 if (wren.IsFailure)
-                    return UnknownIfMutated(lastConfirmed, "flash.erase", plan.Offset, plan.PayloadBytes, wren.Error!);
+                    return UnknownIfMutated(lastConfirmed ?? (protectionMutated ? plan.Offset : null), "flash.erase", plan.Offset, plan.PayloadBytes, wren.Error!);
 
-                byte[] cmd = BuildAddressCommand(opcode, addr, use4B);
+                byte[] cmd = BuildAddressCommand(eraseOpcode, addr, use4B);
+                sectorDispatched = true;
                 var eraseRes = await spi.TransferAsync(cmd, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
                 if (eraseRes.IsFailure)
                 {
@@ -362,12 +434,24 @@ public sealed class SpiFlashEngine
 
                 var wait = await WaitReadyAsync("flash.erase", addr, size, lastConfirmed, cancellationToken).ConfigureAwait(false);
                 if (wait.IsFailure) return wait;
+                sectorDispatched = false;
                 lastConfirmed = addr + size;
                 progress?.Report(new ProgrammingProgress(OperationPhase.Erasing, i + 1, plan.EraseOperations.Count,
                     $"Erased sector {i + 1}/{plan.EraseOperations.Count}"));
             }
 
             return CommandResult<Unit>.Ok(Unit.Value);
+        }
+        catch (OperationCanceledException) when (sectorDispatched || lastConfirmed.HasValue || protectionMutated)
+        {
+            return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_erase_cancelled",
+                sectorDispatched
+                    ? $"Sector erase at 0x{currentSectorAddr:X} cancelled after command dispatch."
+                    : lastConfirmed.HasValue
+                        ? $"Sector erase cancelled after erasing up to 0x{lastConfirmed.Value:X}."
+                        : "Sector erase cancelled after clearing block protection.",
+                new RecoveryReport("flash.erase", currentSectorAddr, currentSectorSize, lastConfirmed,
+                    "Inspect flash status and affected sectors before retrying; do not auto-replay.")));
         }
         finally
         {
@@ -434,7 +518,17 @@ public sealed class SpiFlashEngine
         bool entered4B = false;
         if (use4B)
         {
-            var enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            CommandResult<byte[]> enter4B;
+            try
+            {
+                enter4B = await spi.TransferAsync(CmdEnter4BBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_write_cancelled",
+                    "Sectors were erased, but flash write was cancelled before Enter-4-Byte.",
+                    new RecoveryReport("flash.write", offset, payload.Length, null, "Re-probe flash and inspect erased range.")));
+            }
             if (enter4B.IsFailure)
             {
                 return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_enter4b_after_erase",
@@ -462,7 +556,19 @@ public sealed class SpiFlashEngine
             }
 
             if (verify)
-                return await VerifyFlashAsync(geometry, offset, payload, progress, cancellationToken).ConfigureAwait(false);
+            {
+                try
+                {
+                    return await VerifyFlashAsync(geometry, offset, payload, progress, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_verify_cancelled",
+                        $"Flash was written at 0x{offset:X}, but verification readback was cancelled.",
+                        new RecoveryReport("flash.write", offset, payload.Length, offset + payload.Length,
+                            "Flash contents may be valid; re-read to verify before re-erasing.")));
+                }
+            }
 
             return CommandResult<Unit>.Ok(Unit.Value);
         }
@@ -517,7 +623,18 @@ public sealed class SpiFlashEngine
                     continue;
                 }
 
-                var wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                CommandResult<byte[]> wren;
+                try
+                {
+                    wren = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (erasedPrior || lastConfirmed.HasValue)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_write_cancelled",
+                        $"Flash programming cancelled during WREN at 0x{currentAddr:X}.",
+                        new RecoveryReport("flash.write", currentAddr, chunk, lastConfirmed,
+                            "Verify partially programmed flash contents before re-erasing.")));
+                }
                 if (wren.IsFailure)
                     return UnknownIfMutated(erasedPrior ? offset : lastConfirmed, "flash.write", currentAddr, chunk, wren.Error!);
 
@@ -526,7 +643,18 @@ public sealed class SpiFlashEngine
                 header.CopyTo(packet, 0);
                 slice.CopyTo(packet.AsSpan(header.Length));
 
-                var prog = await spi.TransferAsync(packet.AsMemory(0, packetLen), 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                CommandResult<byte[]> prog;
+                try
+                {
+                    prog = await spi.TransferAsync(packet.AsMemory(0, packetLen), 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_write_cancelled",
+                        $"Page program at 0x{currentAddr:X} cancelled during transfer.",
+                        new RecoveryReport("flash.write", currentAddr, chunk, lastConfirmed,
+                            "Verify written range with readback before re-erasing and reprogramming.")));
+                }
                 if (prog.IsFailure)
                 {
                     return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_program_ambiguous",
@@ -599,13 +727,31 @@ public sealed class SpiFlashEngine
         if (!protect && geometry.RequiresGlobalBlockUnlock)
         {
             var ulk = await spi.TransferAsync(CmdGlobalBlockUnlockBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
-            if (ulk.IsFailure) return CommandResult<Unit>.Fail(ulk.Error!);
+            if (ulk.IsFailure)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_global_unlock_ambiguous",
+                    $"SST26 Global Block Unlock (0x98) failed after dispatch: {ulk.Error!.Message}",
+                    new RecoveryReport("flash.protect", 0, 0, null, "Re-probe SST26 block protection before retrying.")));
+            }
             unlocked = true;
+            if ((currentSr & 0x1C) == 0)
+                return CommandResult<Unit>.Ok(Unit.Value);
         }
 
-        // Preserve non-BP bits (e.g., Quad Enable bit 6 on Macronix/ISSI and SRP0 bit 7); update BP0..BP2 (0x1C).
-        byte targetSr = (byte)((currentSr & ~0x1C) | (protect ? 0x1C : 0x00));
-        var wren2 = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        // Preserve non-BP bits (e.g., Quad Enable bit 6 on Macronix/ISSI and SRP0 bit 7); clear BP3/TB bit 5 when unprotecting unless Macronix QE=1 mode requires caution.
+        byte bpMask = geometry.ManufacturerId == 0xC2 || protect ? (byte)0x1C : (byte)0x3C;
+        byte targetSr = (byte)((currentSr & ~bpMask) | (protect ? 0x1C : 0x00));
+        CommandResult<byte[]> wren2;
+        try
+        {
+            wren2 = await spi.TransferAsync(CmdWriteEnableBytes, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (unlocked)
+        {
+            return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_protect_cancelled",
+                "Protection update cancelled after SST26 global block unlock.",
+                new RecoveryReport("flash.protect", 0, 0, null, "Re-read flash protection state before retrying.")));
+        }
         if (wren2.IsFailure)
         {
             return CommandResult<Unit>.Fail(unlocked
@@ -615,7 +761,17 @@ public sealed class SpiFlashEngine
                 : wren2.Error!);
         }
 
-        var wrsr = await spi.TransferAsync(new byte[] { CmdWriteStatus1, targetSr }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        CommandResult<byte[]> wrsr;
+        try
+        {
+            wrsr = await spi.TransferAsync(new byte[] { CmdWriteStatus1, targetSr }, 0, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wrsr_cancelled",
+                "WRSR cancelled during dispatch.",
+                new RecoveryReport("flash.protect", 0, 0, null, "Re-read flash status register 1 to verify protection bits.")));
+        }
         if (wrsr.IsFailure)
         {
             return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wrsr_ambiguous",
@@ -643,12 +799,36 @@ public sealed class SpiFlashEngine
         long addr,
         long len,
         long? lastConfirmed,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? timeout = null)
     {
-        for (int attempt = 0; attempt < 5000; attempt++)
+        TimeSpan budget = timeout ?? TimeSpan.FromSeconds(5);
+        long startedAt = Stopwatch.GetTimestamp();
+        int delayMs = 1;
+
+        while (true)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var sr = await spi.TransferAsync(CmdReadStatus1Bytes, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wip_cancelled",
+                    $"Operation {opName} at 0x{addr:X} cancelled while awaiting flash WIP completion.",
+                    new RecoveryReport(opName, addr, len, lastConfirmed,
+                        "Hardware write/erase was already dispatched; inspect flash status before retrying.")));
+            }
+
+            CommandResult<byte[]> sr;
+            try
+            {
+                sr = await spi.TransferAsync(CmdReadStatus1Bytes, 1, SpiTransferMode.Single, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wip_cancelled",
+                    $"Operation {opName} at 0x{addr:X} cancelled while polling flash WIP bit.",
+                    new RecoveryReport(opName, addr, len, lastConfirmed,
+                        "Hardware write/erase was already dispatched; inspect flash status before retrying.")));
+            }
+
             if (sr.IsFailure || sr.Value!.Length == 0)
             {
                 string reason = sr.IsFailure ? sr.Error!.Message : "Empty RDSR response.";
@@ -657,15 +837,40 @@ public sealed class SpiFlashEngine
                     new RecoveryReport(opName, addr, len, lastConfirmed,
                         "Hardware state is ambiguous; probe device and read back range before retrying.")));
             }
+
             if ((sr.Value[0] & 0x01) == 0)
                 return CommandResult<Unit>.Ok(Unit.Value);
-        }
 
-        return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wip_timeout",
-            $"Timed out waiting for flash WIP bit to clear during {opName} at 0x{addr:X}.",
-            new RecoveryReport(opName, addr, len, lastConfirmed,
-                "Check flash power/clock and read back affected range before retrying.")));
+            if (Stopwatch.GetElapsedTime(startedAt) >= budget)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wip_timeout",
+                    $"Timed out waiting for flash WIP bit to clear during {opName} at 0x{addr:X} ({budget.TotalSeconds:0.#}s budget).",
+                    new RecoveryReport(opName, addr, len, lastConfirmed,
+                        "Check flash power/clock and read back affected range before retrying.")));
+            }
+
+            try
+            {
+                await Task.Delay(delayMs, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return CommandResult<Unit>.Fail(CommandError.UnknownOutcome("flash_wip_cancelled",
+                    $"Operation {opName} at 0x{addr:X} cancelled while waiting for flash ready.",
+                    new RecoveryReport(opName, addr, len, lastConfirmed,
+                        "Hardware write/erase was already dispatched; inspect flash status before retrying.")));
+            }
+            delayMs = Math.Min(delayMs * 2, 10);
+        }
     }
+
+    private static byte To4ByteEraseOpcode(byte opcode) => opcode switch
+    {
+        0x20 => 0x21,
+        0x52 => 0x5C,
+        0xD8 => 0xDC,
+        _ => opcode,
+    };
 
     private static CommandResult<Unit> UnknownIfMutated(long? lastConfirmed, string op, long addr, long len, CommandError err) =>
         lastConfirmed is null

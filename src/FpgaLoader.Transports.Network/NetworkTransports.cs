@@ -17,6 +17,7 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
     private readonly TcpClient tcp;
     private readonly NetworkStream stream;
     private readonly int maxVectorBits;
+    private volatile bool faulted;
 
     /// <inheritdoc />
     public AdapterCapabilities Capabilities { get; }
@@ -32,6 +33,42 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
         Capabilities = new AdapterCapabilities(endpointName, "xvc-tcp", true, false, false, true, 1_000, 50_000_000, QualificationLevel.Simulated);
     }
 
+    private void PoisonConnection()
+    {
+        faulted = true;
+        try { stream.Close(); } catch { /* best-effort socket poison */ }
+        try { tcp.Close(); } catch { /* best-effort socket poison */ }
+    }
+
+    private const int ConnectTimeoutMs = 5000;
+    private const int IoTimeoutMs = 10_000;
+
+    private static CancellationTokenSource CreateTimeoutCts(CancellationToken caller, int timeoutMs)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(caller);
+        cts.CancelAfter(timeoutMs);
+        return cts;
+    }
+
+    private static async ValueTask<string> ReadBannerLineAsync(NetworkStream stream, int maxBytes, CancellationToken ct)
+    {
+        byte[] buf = new byte[maxBytes];
+        int pos = 0;
+        while (pos < maxBytes)
+        {
+            int n = await stream.ReadAsync(buf.AsMemory(pos, 1), ct).ConfigureAwait(false);
+            if (n <= 0)
+                break;
+            if (buf[pos] == (byte)'\n')
+            {
+                pos++;
+                break;
+            }
+            pos++;
+        }
+        return Encoding.ASCII.GetString(buf, 0, pos);
+    }
+
     /// <summary>Connects to a remote XVC server and queries <c>getinfo:</c>.</summary>
     public static async ValueTask<CommandResult<XvcClientTransport>> ConnectAsync(
         string host,
@@ -43,15 +80,14 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
 
         var tcp = new TcpClient();
         bool transferred = false;
+        using var timeoutCts = CreateTimeoutCts(cancellationToken, ConnectTimeoutMs);
         try
         {
-            await tcp.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+            await tcp.ConnectAsync(host, port, timeoutCts.Token).ConfigureAwait(false);
             var stream = tcp.GetStream();
-            await stream.WriteAsync("getinfo:"u8.ToArray(), cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync("getinfo:"u8.ToArray(), timeoutCts.Token).ConfigureAwait(false);
 
-            byte[] buf = new byte[128];
-            int read = await stream.ReadAsync(buf, cancellationToken).ConfigureAwait(false);
-            string info = Encoding.ASCII.GetString(buf, 0, read);
+            string info = await ReadBannerLineAsync(stream, 256, timeoutCts.Token).ConfigureAwait(false);
             if (!info.StartsWith("xvcServer_v", StringComparison.Ordinal))
             {
                 return CommandResult<XvcClientTransport>.Fail(CommandError.Execution("invalid_xvc_banner",
@@ -65,6 +101,11 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
 
             transferred = true;
             return CommandResult<XvcClientTransport>.Ok(new XvcClientTransport(tcp, stream, $"xvc:{host}:{port}", maxBits));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return CommandResult<XvcClientTransport>.Fail(CommandError.Execution("xvc_connect_timeout",
+                $"Timed out connecting to XVC server {host}:{port}."));
         }
         catch (Exception ex) when (ex is SocketException or IOException)
         {
@@ -81,6 +122,8 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
+        if (faulted)
+            return CommandResult<uint>.Fail(CommandError.Execution("xvc_transport_faulted", "XVC connection was closed after a previous I/O error or timeout."));
         if (requestedHz == 0)
             return CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "Clock frequency must be positive."));
 
@@ -88,17 +131,29 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
         byte[] pkt = new byte[11];
         "settck:"u8.CopyTo(pkt);
         BinaryPrimitives.WriteUInt32LittleEndian(pkt.AsSpan(7, 4), periodNs);
+        using var timeoutCts = CreateTimeoutCts(cancellationToken, IoTimeoutMs);
         try
         {
-            await stream.WriteAsync(pkt, cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync(pkt, timeoutCts.Token).ConfigureAwait(false);
             byte[] rsp = new byte[4];
-            await ReadExactAsync(stream, rsp, cancellationToken).ConfigureAwait(false);
+            await ReadExactAsync(stream, rsp, timeoutCts.Token).ConfigureAwait(false);
             uint actualNs = BinaryPrimitives.ReadUInt32LittleEndian(rsp);
             uint actualHz = actualNs == 0 ? requestedHz : (uint)(1_000_000_000UL / actualNs);
             return CommandResult<uint>.Ok(actualHz);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            PoisonConnection();
+            return CommandResult<uint>.Fail(CommandError.Execution("xvc_settck_timeout", "XVC settck timed out."));
+        }
+        catch (OperationCanceledException)
+        {
+            PoisonConnection();
+            throw;
+        }
         catch (Exception ex) when (ex is IOException or SocketException or EndOfStreamException)
         {
+            PoisonConnection();
             return CommandResult<uint>.Fail(CommandError.Execution("xvc_settck_failed", $"XVC settck I/O failed: {ex.Message}"));
         }
     }
@@ -165,6 +220,9 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
         ReadOnlyMemory<byte> tdi,
         CancellationToken ct)
     {
+        if (faulted)
+            return CommandResult<byte[]>.Fail(CommandError.Execution("xvc_transport_faulted", "XVC connection was closed after a previous I/O error or timeout."));
+
         int totalBytes = (bitCount + 7) >> 3;
         byte[] fullTdo = new byte[totalBytes];
         int bitOffset = 0;
@@ -182,17 +240,29 @@ public sealed class XvcClientTransport : IBatchedJtagTransport
                 CopyBits(tms.Span, bitOffset, chunkBits, frame.AsSpan(10, chunkBytes));
                 CopyBits(tdi.Span, bitOffset, chunkBits, frame.AsSpan(10 + chunkBytes, chunkBytes));
 
-                await stream.WriteAsync(frame, ct).ConfigureAwait(false);
+                using var timeoutCts = CreateTimeoutCts(ct, IoTimeoutMs);
+                await stream.WriteAsync(frame, timeoutCts.Token).ConfigureAwait(false);
                 byte[] chunkTdo = new byte[chunkBytes];
-                await ReadExactAsync(stream, chunkTdo, ct).ConfigureAwait(false);
+                await ReadExactAsync(stream, chunkTdo, timeoutCts.Token).ConfigureAwait(false);
                 WriteBits(chunkTdo, chunkBits, fullTdo, bitOffset);
 
                 bitOffset += chunkBits;
             }
             return CommandResult<byte[]>.Ok(fullTdo);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            PoisonConnection();
+            return CommandResult<byte[]>.Fail(CommandError.Execution("xvc_shift_timeout", "XVC shift I/O timed out."));
+        }
+        catch (OperationCanceledException)
+        {
+            PoisonConnection();
+            throw;
+        }
         catch (Exception ex) when (ex is IOException or SocketException or EndOfStreamException)
         {
+            PoisonConnection();
             return CommandResult<byte[]>.Fail(CommandError.Execution("xvc_io_failed", $"XVC shift I/O failed: {ex.Message}"));
         }
     }
@@ -497,6 +567,7 @@ public sealed class RemoteBitbangTransport : IBatchedJtagTransport
 {
     private readonly TcpClient tcp;
     private readonly NetworkStream stream;
+    private volatile bool faulted;
 
     /// <inheritdoc />
     public AdapterCapabilities Capabilities { get; }
@@ -511,17 +582,33 @@ public sealed class RemoteBitbangTransport : IBatchedJtagTransport
         Capabilities = new AdapterCapabilities(name, "remote-bitbang", true, false, false, true, 1_000, 10_000_000, QualificationLevel.Simulated);
     }
 
+    private void PoisonConnection()
+    {
+        faulted = true;
+        try { stream.Close(); } catch { /* best-effort socket poison */ }
+        try { tcp.Close(); } catch { /* best-effort socket poison */ }
+    }
+
     /// <summary>Connects to an OpenOCD remote bitbang TCP server.</summary>
     public static async ValueTask<CommandResult<RemoteBitbangTransport>> ConnectAsync(
         string host, int port = 3335, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(host) || port is <= 0 or > 65535)
+            return CommandResult<RemoteBitbangTransport>.Fail(CommandError.Validation("invalid_rbb_endpoint", "Invalid remote bitbang host or port."));
+
         var tcp = new TcpClient();
         bool transferred = false;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(5000);
         try
         {
-            await tcp.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+            await tcp.ConnectAsync(host, port, timeoutCts.Token).ConfigureAwait(false);
             transferred = true;
             return CommandResult<RemoteBitbangTransport>.Ok(new RemoteBitbangTransport(tcp, tcp.GetStream(), $"rbb:{host}:{port}"));
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return CommandResult<RemoteBitbangTransport>.Fail(CommandError.Execution("rbb_connect_timeout", $"Timed out connecting to {host}:{port}."));
         }
         catch (Exception ex) when (ex is SocketException or IOException)
         {
@@ -554,6 +641,9 @@ public sealed class RemoteBitbangTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
+        if (faulted)
+            return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("rbb_transport_faulted", "Remote bitbang connection was closed after a previous I/O error or timeout."));
+
         var cmd = new List<byte>();
         int expectedReads = 0;
         var buf = batch.TdiAndTmsBuffer.Span;
@@ -591,14 +681,27 @@ public sealed class RemoteBitbangTransport : IBatchedJtagTransport
         }
 
         byte[] rawReads = new byte[expectedReads];
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(10_000);
         try
         {
-            await stream.WriteAsync(cmd.ToArray(), cancellationToken).ConfigureAwait(false);
+            await stream.WriteAsync(cmd.ToArray(), timeoutCts.Token).ConfigureAwait(false);
             if (expectedReads > 0)
-                await XvcClientTransport.ReadExactAsync(stream, rawReads, cancellationToken).ConfigureAwait(false);
+                await XvcClientTransport.ReadExactAsync(stream, rawReads, timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            PoisonConnection();
+            return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("rbb_io_timeout", "Remote bitbang I/O timed out."));
+        }
+        catch (OperationCanceledException)
+        {
+            PoisonConnection();
+            throw;
         }
         catch (Exception ex) when (ex is IOException or SocketException or EndOfStreamException)
         {
+            PoisonConnection();
             return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("rbb_io_failed", $"Remote bitbang I/O failed: {ex.Message}"));
         }
 

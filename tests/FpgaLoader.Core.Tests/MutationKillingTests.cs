@@ -73,13 +73,16 @@ public sealed class MutationKillingTests : IDisposable
         // Too short (< 0x30)
         Assert.True(BpiFlashEngine.ParseCfiQuery(new byte[0x2F]).IsFailure);
 
-        byte[] valid = new byte[0x30];
+        byte[] valid = new byte[0x31];
         valid[0x10] = (byte)'Q';
         valid[0x11] = (byte)'R';
         valid[0x12] = (byte)'Y';
         valid[0x13] = 0x01; // Intel command set
         valid[0x14] = 0x02;
         valid[0x27] = 24;   // 1 << 24 = 16 MiB
+        valid[0x2C] = 1;    // 1 erase block region
+        valid[0x2D] = 0xFF; // 256 blocks
+        valid[0x2F] = 0x01; // 64 KiB block size
         var parsedValid = BpiFlashEngine.ParseCfiQuery(valid);
         Assert.True(parsedValid.IsSuccess);
         Assert.Equal(1L << 24, parsedValid.Value!.SizeBytes);
@@ -235,7 +238,13 @@ public sealed class MutationKillingTests : IDisposable
             new Dictionary<string, string>(),
             ParsedImage.ComputeSha256([new(0, [1, 2]), new(0x10, [3, 4])]));
         Assert.Equal(4, multi.TotalBytes);
-        Assert.Equal(new byte[] { 1, 2, 3, 4 }, multi.ToContiguousBytes());
+        byte[] flattened = multi.ToContiguousBytes();
+        Assert.Equal(0x12, flattened.Length);
+        Assert.Equal((byte)1, flattened[0]);
+        Assert.Equal((byte)2, flattened[1]);
+        Assert.All(flattened[2..0x10], b => Assert.Equal((byte)0xFF, b));
+        Assert.Equal((byte)3, flattened[0x10]);
+        Assert.Equal((byte)4, flattened[0x11]);
 
         // ImageFormatRegistry error paths
         Assert.Equal("empty_image", ImageFormatRegistry.ParseBytes([], "a.bin").Error!.Code);

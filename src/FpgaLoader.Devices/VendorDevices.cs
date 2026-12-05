@@ -162,7 +162,11 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrNoop);
         b.Idle(64);
         var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
-        return res.IsFailure ? CommandResult<Unit>.Fail(res.Error!) : CommandResult<Unit>.Ok(Unit.Value);
+        return res.IsFailure
+            ? CommandResult<Unit>.Fail(CommandError.UnknownOutcome("gowin_reset_failed",
+                $"Gowin reset/reload command failed: {res.Error!.Message}",
+                new RecoveryReport("reset", null, null, null, "Re-probe target IDCODE/STATUS before retrying reset.")))
+            : CommandResult<Unit>.Ok(Unit.Value);
     }
 
     /// <inheritdoc />
@@ -182,6 +186,12 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         if (bitstreamBytes.IsEmpty)
             return CommandResult<SramLoadReceipt>.Fail(CommandError.Validation("empty_bitstream", "Gowin SRAM bitstream is empty."));
 
+        if (chain is not null)
+        {
+            var verifyChain = await chain.VerifyChainAsync(transport, cancellationToken).ConfigureAwait(false);
+            if (verifyChain.IsFailure) return CommandResult<SramLoadReceipt>.Fail(verifyChain.Error!);
+        }
+
         progress?.Report(new ProgrammingProgress(OperationPhase.Connecting, 0, bitstreamBytes.Length, "Checking Gowin IDCODE"));
         var preStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
         if (preStatus.IsFailure) return CommandResult<SramLoadReceipt>.Fail(preStatus.Error!);
@@ -193,9 +203,8 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         }
 
         // Clean-room Gowin SRAM sequence: CONFIG_ENABLE -> SRAM_ERASE -> NOOP -> CONFIG_DISABLE -> CONFIG_ENABLE -> SRAM_WRITE -> CONFIG_DISABLE -> NOOP -> STATUS
-        byte[] wirePayload = isMsbFirst
-            ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span)
-            : bitstreamBytes.ToArray();
+        byte[]? reversed = isMsbFirst ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span) : null;
+        ReadOnlySpan<byte> wireSpan = reversed is not null ? reversed : bitstreamBytes.Span;
         var setup = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrConfigEnable);
         DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrSramErase);
@@ -209,30 +218,51 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         {
             return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_erase_ambiguous",
                 $"Gowin SRAM erase/setup failed: {setupRes.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wirePayload.Length, null, "Re-probe target status and reload SRAM.")));
+                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Re-probe target status and reload SRAM.")));
         }
 
-        progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wirePayload.Length, "Streaming Gowin SRAM payload"));
+        progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wireSpan.Length, "Streaming Gowin SRAM payload"));
         var streamBuilder = new JtagBatchBuilder(transport.CurrentState);
-        DeviceJtagHelpers.AppendDr(streamBuilder, chain, checked(wirePayload.Length * 8), wirePayload, captureTdo: false);
+        DeviceJtagHelpers.AppendDr(streamBuilder, chain, checked(wireSpan.Length * 8), wireSpan, captureTdo: false);
         DeviceJtagHelpers.AppendIr(streamBuilder, chain, Part.IrWidth, IrConfigDisable);
         DeviceJtagHelpers.AppendIr(streamBuilder, chain, Part.IrWidth, IrNoop);
         streamBuilder.Idle(32);
-        var streamRes = await transport.ExecuteBatchAsync(streamBuilder.Build(), cancellationToken).ConfigureAwait(false);
+
+        CommandResult<JtagBatchResult> streamRes;
+        try
+        {
+            streamRes = await transport.ExecuteBatchAsync(streamBuilder.Build(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_write_cancelled",
+                "Gowin SRAM write was cancelled after SRAM erase.",
+                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Re-probe target status and reload SRAM.")));
+        }
         if (streamRes.IsFailure)
         {
             return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_write_failed",
                 $"Gowin SRAM write failed during transfer: {streamRes.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wirePayload.Length, null, "Re-probe target status and reload SRAM.")));
+                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Re-probe target status and reload SRAM.")));
         }
 
-        progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wirePayload.Length, wirePayload.Length, "Verifying Gowin STATUS register"));
-        var postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+        progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wireSpan.Length, wireSpan.Length, "Verifying Gowin STATUS register"));
+        CommandResult<DeviceStatus> postStatus;
+        try
+        {
+            postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_post_status_cancelled",
+                "Gowin SRAM payload shifted, but post-load STATUS verification was cancelled.",
+                new RecoveryReport("sram.load", 0, wireSpan.Length, bitstreamBytes.Length, "Re-read status before reloading.")));
+        }
         if (postStatus.IsFailure)
         {
             return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_post_status_failed",
                 $"Gowin SRAM payload shifted, but post-load STATUS read failed: {postStatus.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wirePayload.Length, bitstreamBytes.Length, "Re-read status before reloading.")));
+                new RecoveryReport("sram.load", 0, wireSpan.Length, bitstreamBytes.Length, "Re-read status before reloading.")));
         }
 
         bool ok = postStatus.Value!.ConfiguredDone && !postStatus.Value.CrcError;
@@ -258,18 +288,32 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
-        if (attachedSpiProvider is not null)
+        if (attachedSpiProvider is null)
         {
-            // Enter Gowin JTAG SPI passthrough mode (0x16)
-            var b = new JtagBatchBuilder(transport.CurrentState);
-            DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrSpiPassthrough);
-            var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
-            if (res.IsFailure) return CommandResult<ISpiTransport>.Fail(res.Error!);
-            return CommandResult<ISpiTransport>.Ok(attachedSpiProvider());
+            return CommandResult<ISpiTransport>.Fail(CommandError.Execution("gowin_spi_bridge_unavailable",
+                "Live JTAG SPI passthrough transport requires a connected Gowin passthrough or simulated flash provider."));
         }
 
-        return CommandResult<ISpiTransport>.Fail(CommandError.Execution("gowin_spi_bridge_unavailable",
-            "Live JTAG SPI passthrough transport requires a connected Gowin passthrough or simulated flash provider."));
+        if (chain is not null)
+        {
+            var verifyChain = await chain.VerifyChainAsync(transport, cancellationToken).ConfigureAwait(false);
+            if (verifyChain.IsFailure) return CommandResult<ISpiTransport>.Fail(verifyChain.Error!);
+        }
+
+        var preStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+        if (preStatus.IsFailure) return CommandResult<ISpiTransport>.Fail(preStatus.Error!);
+        if ((preStatus.Value!.IdCode & Part.IdCodeMask) != (Part.IdCode & Part.IdCodeMask))
+        {
+            return CommandResult<ISpiTransport>.Fail(CommandError.Validation("idcode_mismatch",
+                $"Connected IDCODE 0x{preStatus.Value.IdCode:X8} does not match {Part.Id} (0x{Part.IdCode:X8})."));
+        }
+
+        // Enter Gowin JTAG SPI passthrough mode (0x16)
+        var b = new JtagBatchBuilder(transport.CurrentState);
+        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrSpiPassthrough);
+        var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
+        if (res.IsFailure) return CommandResult<ISpiTransport>.Fail(res.Error!);
+        return CommandResult<ISpiTransport>.Ok(attachedSpiProvider());
     }
 
     /// <inheritdoc />
@@ -406,7 +450,11 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
         b.Idle(64);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrBypass);
         var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
-        return res.IsFailure ? CommandResult<Unit>.Fail(res.Error!) : CommandResult<Unit>.Ok(Unit.Value);
+        return res.IsFailure
+            ? CommandResult<Unit>.Fail(CommandError.UnknownOutcome("xilinx_reset_failed",
+                $"Xilinx JPROGRAM reset failed: {res.Error!.Message}",
+                new RecoveryReport("reset", null, null, null, "Check JTAG STAT/IDCODE before retrying reset.")))
+            : CommandResult<Unit>.Ok(Unit.Value);
     }
 
     /// <inheritdoc />
@@ -440,35 +488,54 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
                 $"Connected IDCODE 0x{preStatus.Value.IdCode:X8} does not match {Part.Id} (0x{Part.IdCode:X8})."));
         }
 
-        byte[] wirePayload = isMsbFirst
-            ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span)
-            : bitstreamBytes.ToArray();
-        progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wirePayload.Length, $"Loading {Part.Id} SRAM via CFG_IN"));
+        byte[]? reversed = isMsbFirst ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span) : null;
+        ReadOnlySpan<byte> wireSpan = reversed is not null ? reversed : bitstreamBytes.Span;
+        progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wireSpan.Length, $"Loading {Part.Id} SRAM via CFG_IN"));
 
         var b = new JtagBatchBuilder(transport.CurrentState);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrJProgram);
         b.Idle(32);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrCfgIn);
-        DeviceJtagHelpers.AppendDr(b, chain, checked(wirePayload.Length * 8), wirePayload);
+        DeviceJtagHelpers.AppendDr(b, chain, checked(wireSpan.Length * 8), wireSpan);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrJStart);
         b.Idle(64);
         DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrBypass);
 
-        var loadRes = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
+        CommandResult<JtagBatchResult> loadRes;
+        try
+        {
+            loadRes = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("xilinx_sram_load_cancelled",
+                "Xilinx CFG_IN canceled during transfer after JPROGRAM.",
+                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Issue JPROGRAM reset and reload bitstream.")));
+        }
         if (loadRes.IsFailure)
         {
             return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("xilinx_sram_load_failed",
                 $"Xilinx CFG_IN failed: {loadRes.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wirePayload.Length, null, "Issue JPROGRAM reset and reload bitstream.")));
+                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Issue JPROGRAM reset and reload bitstream.")));
         }
 
-        progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wirePayload.Length, wirePayload.Length, "Checking DONE bit"));
-        var postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+        progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wireSpan.Length, wireSpan.Length, "Checking DONE bit"));
+        CommandResult<DeviceStatus> postStatus;
+        try
+        {
+            postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("xilinx_post_status_cancelled",
+                "Xilinx CFG_IN shifted, but STAT readback verification was cancelled.",
+                new RecoveryReport("sram.load", 0, wireSpan.Length, bitstreamBytes.Length, "Re-read STAT before reloading.")));
+        }
         if (postStatus.IsFailure)
         {
             return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("xilinx_post_status_failed",
                 $"Xilinx CFG_IN shifted, but STAT readback failed: {postStatus.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wirePayload.Length, bitstreamBytes.Length, "Re-read STAT before reloading.")));
+                new RecoveryReport("sram.load", 0, wireSpan.Length, bitstreamBytes.Length, "Re-read STAT before reloading.")));
         }
         if (!postStatus.Value!.ConfiguredDone)
         {
@@ -492,6 +559,12 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
         IProgress<ProgrammingProgress>? progress,
         CancellationToken cancellationToken)
     {
+        if (attachedSpiProvider is null)
+        {
+            return CommandResult<ISpiTransport>.Fail(CommandError.Execution("xilinx_bscan_spi_unavailable",
+                "Live BSCANE2 SPI-over-JTAG tunneling requires a connected hardware/simulated SPI bridge."));
+        }
+
         bool bridgeLoaded = false;
         if (!selection.SkipLoadBridge && bridgeBitstream is { IsEmpty: false })
         {
@@ -501,24 +574,28 @@ public sealed class XilinxDevice : ISramProgrammable, ISpiBridgeProvider, IBpiBr
             bridgeLoaded = true;
         }
 
-        if (attachedSpiProvider is not null)
+        var b = new JtagBatchBuilder(transport.CurrentState);
+        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrUser1);
+        CommandResult<JtagBatchResult> res;
+        try
         {
-            var b = new JtagBatchBuilder(transport.CurrentState);
-            DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrUser1);
-            var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
-            if (res.IsFailure)
-            {
-                return CommandResult<ISpiTransport>.Fail(bridgeLoaded
-                    ? CommandError.UnknownOutcome("xilinx_bridge_user1_failed",
-                        $"Bridge bitstream loaded to SRAM, but IR USER1 selection failed: {res.Error!.Message}",
-                        new RecoveryReport("bridge.open", 0, 0, null, "Reset target or re-probe JTAG status."))
-                    : res.Error!);
-            }
-            return CommandResult<ISpiTransport>.Ok(attachedSpiProvider());
+            res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
         }
-
-        return CommandResult<ISpiTransport>.Fail(CommandError.Execution("xilinx_bscan_spi_unavailable",
-            "Live BSCANE2 SPI-over-JTAG tunneling requires a connected hardware/simulated SPI bridge."));
+        catch (OperationCanceledException) when (bridgeLoaded)
+        {
+            return CommandResult<ISpiTransport>.Fail(CommandError.UnknownOutcome("xilinx_bridge_user1_cancelled",
+                "Bridge bitstream loaded to SRAM, but IR USER1 selection was cancelled.",
+                new RecoveryReport("bridge.open", 0, 0, null, "Reset target or re-probe JTAG status.")));
+        }
+        if (res.IsFailure)
+        {
+            return CommandResult<ISpiTransport>.Fail(bridgeLoaded
+                ? CommandError.UnknownOutcome("xilinx_bridge_user1_failed",
+                    $"Bridge bitstream loaded to SRAM, but IR USER1 selection failed: {res.Error!.Message}",
+                    new RecoveryReport("bridge.open", 0, 0, null, "Reset target or re-probe JTAG status."))
+                : res.Error!);
+        }
+        return CommandResult<ISpiTransport>.Ok(attachedSpiProvider());
     }
 
     /// <inheritdoc />
@@ -562,19 +639,27 @@ public sealed class GenericFpgaDevice : IFpgaDevice
     {
         var discovered = await JtagChainController.DiscoverChainAsync(transport, cancellationToken).ConfigureAwait(false);
         if (discovered.IsFailure) return CommandResult<DeviceStatus>.Fail(discovered.Error!);
+        var taps = discovered.Value!;
         int idx = chain?.SelectedIndex ?? 0;
-        uint id = idx < discovered.Value!.Count ? (discovered.Value[idx].IdCode ?? 0) : 0;
+        if (idx < 0 || idx >= taps.Count)
+        {
+            return CommandResult<DeviceStatus>.Fail(CommandError.Execution("chain_index_out_of_range",
+                $"Configured chain index {idx} is out of range (discovered {taps.Count} TAP(s))."));
+        }
+        if (taps[idx].IdCode is not uint id || id == 0)
+        {
+            return CommandResult<DeviceStatus>.Fail(CommandError.Execution("missing_idcode",
+                $"TAP index {idx} ({Part.Id}) did not return a valid IDCODE."));
+        }
         return CommandResult<DeviceStatus>.Ok(new DeviceStatus(
             id, 0, ConfiguredDone: false, CrcError: false,
             $"{Part.Family} {Part.Id} IDCODE=0x{id:X8} ({Qualification})"));
     }
 
     /// <inheritdoc />
-    public async ValueTask<CommandResult<Unit>> ResetAsync(CancellationToken cancellationToken)
-    {
-        var res = await transport.ResetToIdleAsync(cancellationToken).ConfigureAwait(false);
-        return res;
-    }
+    public ValueTask<CommandResult<Unit>> ResetAsync(CancellationToken cancellationToken) =>
+        ValueTask.FromResult(CommandResult<Unit>.Fail(CommandError.Validation("generic_reload_unsupported",
+            $"Target-specific FPGA reload is not implemented for family '{Part.Family}' ({Part.Id}); use chain probe/TAP reset instead.")));
 }
 
 /// <summary>Resolves an <see cref="IFpgaDevice"/> implementation from a <see cref="PartDescriptor"/>.</summary>
@@ -589,7 +674,7 @@ public static class DeviceFactory
         part.Family switch
         {
             "gowin" => new GowinDevice(part, transport, chain, attachedSpiProvider),
-            "xilinx-7" or "xilinx-usp" or "xilinx-6" => new XilinxDevice(part, transport, chain, attachedSpiProvider),
+            "xilinx-7" or "xilinx-usp" => new XilinxDevice(part, transport, chain, attachedSpiProvider),
             _ => new GenericFpgaDevice(part, transport, chain),
         };
 }

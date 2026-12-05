@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using System.Text.RegularExpressions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Transports;
 
@@ -52,7 +51,8 @@ public sealed record SvfOperation(
     uint? FrequencyHz = null,
     SvfScanData? Scan = null,
     string? TrstMode = null,
-    TapState? RunState = null);
+    TapState? RunState = null,
+    double? MinTimeSeconds = null);
 
 /// <summary>Offline-validated SVF execution plan.</summary>
 public sealed record SvfPlan(IReadOnlyList<SvfOperation> Operations);
@@ -72,9 +72,6 @@ public static partial class SvfParser
     /// <summary>Maximum cumulative allocated payload bytes across all operations in a single SVF plan (64 MiB).</summary>
     public const long MaxTotalScanBytes = 64L * 1024 * 1024;
 
-    [GeneratedRegex(@"\s+", RegexOptions.None, matchTimeoutMilliseconds: 5000)]
-    private static partial Regex WhitespaceRegex();
-
     /// <summary>Parses and validates an SVF script into a typed <see cref="SvfPlan"/>.</summary>
     public static CommandResult<SvfPlan> Parse(string svfText)
     {
@@ -87,6 +84,8 @@ public static partial class SvfParser
         int currentLine = 1;
         bool inLineComment = false;
         long totalScanBytes = 0;
+        byte[]? stickyIrMask = null;
+        byte[]? stickyDrMask = null;
 
         for (int i = 0; i < svfText.Length; i++)
         {
@@ -110,7 +109,7 @@ public static partial class SvfParser
 
             if (c == ';')
             {
-                string trimmed = WhitespaceRegex().Replace(stmt.ToString().Trim(), " ");
+                string trimmed = stmt.ToString().Trim();
                 stmt.Clear();
                 if (trimmed.Length > 0)
                 {
@@ -119,7 +118,7 @@ public static partial class SvfParser
                         return CommandResult<SvfPlan>.Fail(CommandError.Validation("svf_limit_exceeded",
                             $"SVF exceeds maximum bounded operation count of {MaxOperations}."));
                     }
-                    var compiled = CompileStatement(stmtStartLine, trimmed, ref totalScanBytes);
+                    var compiled = CompileStatement(stmtStartLine, trimmed, ref totalScanBytes, ref stickyIrMask, ref stickyDrMask);
                     if (compiled.IsFailure)
                         return CommandResult<SvfPlan>.Fail(compiled.Error!);
                     ops.Add(compiled.Value!);
@@ -145,7 +144,8 @@ public static partial class SvfParser
         return CommandResult<SvfPlan>.Ok(new SvfPlan(ops));
     }
 
-    private static CommandResult<SvfOperation> CompileStatement(int line, string text, ref long totalScanBytes)
+    private static CommandResult<SvfOperation> CompileStatement(
+        int line, string text, ref long totalScanBytes, ref byte[]? stickyIrMask, ref byte[]? stickyDrMask)
     {
         var tokRes = TokenizePreservingParens(line, text);
         if (tokRes.IsFailure)
@@ -163,12 +163,12 @@ public static partial class SvfParser
             "RUNTEST" => CompileRunTest(line, tokens),
             "FREQUENCY" => CompileFrequency(line, tokens),
             "TRST" => CompileTrst(line, tokens),
-            "SIR" => CompileScan(line, SvfCommandKind.Sir, tokens, ref totalScanBytes),
-            "SDR" => CompileScan(line, SvfCommandKind.Sdr, tokens, ref totalScanBytes),
-            "HIR" => CompileScan(line, SvfCommandKind.Hir, tokens, ref totalScanBytes),
-            "HDR" => CompileScan(line, SvfCommandKind.Hdr, tokens, ref totalScanBytes),
-            "TIR" => CompileScan(line, SvfCommandKind.Tir, tokens, ref totalScanBytes),
-            "TDR" => CompileScan(line, SvfCommandKind.Tdr, tokens, ref totalScanBytes),
+            "SIR" => CompileScan(line, SvfCommandKind.Sir, tokens, ref totalScanBytes, ref stickyIrMask),
+            "SDR" => CompileScan(line, SvfCommandKind.Sdr, tokens, ref totalScanBytes, ref stickyDrMask),
+            "HIR" => CompileScanNoSticky(line, SvfCommandKind.Hir, tokens, ref totalScanBytes),
+            "HDR" => CompileScanNoSticky(line, SvfCommandKind.Hdr, tokens, ref totalScanBytes),
+            "TIR" => CompileScanNoSticky(line, SvfCommandKind.Tir, tokens, ref totalScanBytes),
+            "TDR" => CompileScanNoSticky(line, SvfCommandKind.Tdr, tokens, ref totalScanBytes),
             _ => CommandResult<SvfOperation>.Fail(CommandError.Validation("unsupported_svf_command",
                 $"Line {line}: unsupported SVF command '{tokens[0]}'.")),
         };
@@ -267,6 +267,7 @@ public static partial class SvfParser
             return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_runtest", $"Line {line}: incomplete RUNTEST statement."));
 
         int clocks = 0;
+        double? minTimeSec = null;
         if (int.TryParse(tokens[idx], NumberStyles.Integer, CultureInfo.InvariantCulture, out int countVal)
             && countVal >= 0
             && tokens[idx + 1].ToUpperInvariant() is "TCK" or "SCK")
@@ -278,7 +279,7 @@ public static partial class SvfParser
                  && minSec >= 0
                  && tokens[idx + 1].Equals("SEC", StringComparison.OrdinalIgnoreCase))
         {
-            clocks = (int)Math.Clamp(minSec * 1_000_000.0, 1, 10_000_000);
+            minTimeSec = minSec;
             idx += 2;
         }
         else
@@ -302,8 +303,7 @@ public static partial class SvfParser
                      && extraSec >= 0
                      && tokens[idx + 1].Equals("SEC", StringComparison.OrdinalIgnoreCase))
             {
-                if (clocks == 0)
-                    clocks = (int)Math.Clamp(extraSec * 1_000_000.0, 1, 10_000_000);
+                minTimeSec = minTimeSec.HasValue ? Math.Max(minTimeSec.Value, extraSec) : extraSec;
                 idx += 2;
             }
             else
@@ -314,13 +314,21 @@ public static partial class SvfParser
         }
 
         return CommandResult<SvfOperation>.Ok(new SvfOperation(
-            line, SvfCommandKind.RunTest, EndState: endState, RunClocks: clocks, RunState: runState));
+            line, SvfCommandKind.RunTest, EndState: endState, RunClocks: clocks, RunState: runState, MinTimeSeconds: minTimeSec));
     }
 
     private static CommandResult<SvfOperation> CompileFrequency(int line, string[] tokens)
     {
-        if (tokens.Length < 3 || !double.TryParse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double hz) || hz <= 0)
+        if (tokens.Length == 1)
+            return CommandResult<SvfOperation>.Ok(new SvfOperation(line, SvfCommandKind.Frequency, FrequencyHz: null));
+        if (tokens.Length != 3 ||
+            !double.TryParse(tokens[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double hz) ||
+            !double.IsFinite(hz) ||
+            hz <= 0 ||
+            !tokens[2].Equals("HZ", StringComparison.OrdinalIgnoreCase))
+        {
             return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_frequency", $"Line {line}: invalid FREQUENCY."));
+        }
         return CommandResult<SvfOperation>.Ok(new SvfOperation(line, SvfCommandKind.Frequency, FrequencyHz: (uint)Math.Clamp(hz, 1, uint.MaxValue)));
     }
 
@@ -328,10 +336,20 @@ public static partial class SvfParser
     {
         if (tokens.Length != 2)
             return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_trst", $"Line {line}: invalid TRST arguments."));
-        return CommandResult<SvfOperation>.Ok(new SvfOperation(line, SvfCommandKind.Trst, TrstMode: tokens[1].ToUpperInvariant()));
+        string mode = tokens[1].ToUpperInvariant();
+        if (mode is not ("ON" or "OFF" or "Z" or "ABSENT"))
+            return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_trst", $"Line {line}: invalid TRST mode '{tokens[1]}' (expected ON, OFF, Z, or ABSENT)."));
+        return CommandResult<SvfOperation>.Ok(new SvfOperation(line, SvfCommandKind.Trst, TrstMode: mode));
     }
 
-    private static CommandResult<SvfOperation> CompileScan(int line, SvfCommandKind kind, string[] tokens, ref long totalScanBytes)
+    private static CommandResult<SvfOperation> CompileScanNoSticky(int line, SvfCommandKind kind, string[] tokens, ref long totalScanBytes)
+    {
+        byte[]? unused = null;
+        return CompileScan(line, kind, tokens, ref totalScanBytes, ref unused, trackSticky: false);
+    }
+
+    private static CommandResult<SvfOperation> CompileScan(
+        int line, SvfCommandKind kind, string[] tokens, ref long totalScanBytes, ref byte[]? stickyMask, bool trackSticky = true)
     {
         if (tokens.Length < 2
             || !int.TryParse(tokens[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int bitCount)
@@ -350,10 +368,10 @@ public static partial class SvfParser
         }
         totalScanBytes += byteCount;
 
-        byte[] tdi = new byte[byteCount];
+        byte[]? tdi = null;
         byte[]? tdo = null;
         byte[]? mask = null;
-        bool hasTdi = false;
+        bool hasSmask = false;
 
         for (int i = 2; i < tokens.Length; i += 2)
         {
@@ -363,60 +381,127 @@ public static partial class SvfParser
             string rawHex = tokens[i + 1];
             if (!rawHex.StartsWith('(') || !rawHex.EndsWith(')'))
                 return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_hex_parens", $"Line {line}: expected parenthesized hex '{rawHex}'."));
-            if (!TryParseSvfHex(rawHex[1..^1], bitCount, out byte[] decoded))
-                return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_hex", $"Line {line}: invalid SVF hex payload '{rawHex}'."));
 
+            ReadOnlySpan<char> hexInner = rawHex.AsSpan(1, rawHex.Length - 2);
             switch (kw)
             {
-                case "TDI": tdi = decoded; hasTdi = true; break;
+                case "TDI":
+                    if (tdi is not null)
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("duplicate_svf_scan_kw", $"Line {line}: duplicate scan parameter 'TDI'."));
+                    if (!TryParseSvfHex(hexInner, bitCount, out tdi))
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_hex", $"Line {line}: invalid SVF hex payload '{rawHex}'."));
+                    break;
                 case "TDO":
+                    if (tdo is not null)
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("duplicate_svf_scan_kw", $"Line {line}: duplicate scan parameter 'TDO'."));
                     totalScanBytes += byteCount;
-                    tdo = decoded;
+                    if (totalScanBytes > MaxTotalScanBytes)
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("svf_memory_budget_exceeded", $"Line {line}: cumulative SVF scan buffer exceeds {MaxTotalScanBytes} bytes."));
+                    if (!TryParseSvfHex(hexInner, bitCount, out tdo))
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_hex", $"Line {line}: invalid SVF hex payload '{rawHex}'."));
                     break;
                 case "MASK":
+                    if (mask is not null)
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("duplicate_svf_scan_kw", $"Line {line}: duplicate scan parameter 'MASK'."));
                     totalScanBytes += byteCount;
-                    mask = decoded;
+                    if (totalScanBytes > MaxTotalScanBytes)
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("svf_memory_budget_exceeded", $"Line {line}: cumulative SVF scan buffer exceeds {MaxTotalScanBytes} bytes."));
+                    if (!TryParseSvfHex(hexInner, bitCount, out mask))
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_hex", $"Line {line}: invalid SVF hex payload '{rawHex}'."));
                     break;
-                case "SMASK": break;
+                case "SMASK":
+                    if (hasSmask)
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("duplicate_svf_scan_kw", $"Line {line}: duplicate scan parameter 'SMASK'."));
+                    hasSmask = true;
+                    if (!TryValidateSvfHex(hexInner, bitCount))
+                        return CommandResult<SvfOperation>.Fail(CommandError.Validation("invalid_svf_hex", $"Line {line}: invalid SVF hex payload '{rawHex}'."));
+                    break;
                 default:
                     return CommandResult<SvfOperation>.Fail(CommandError.Validation("unknown_svf_scan_kw", $"Line {line}: unknown scan parameter '{kw}'."));
             }
-
-            if (totalScanBytes > MaxTotalScanBytes)
-            {
-                return CommandResult<SvfOperation>.Fail(CommandError.Validation("svf_memory_budget_exceeded",
-                    $"Line {line}: cumulative SVF scan buffer exceeds {MaxTotalScanBytes} bytes."));
-            }
         }
 
-        if (bitCount > 0 && !hasTdi && kind is SvfCommandKind.Sir or SvfCommandKind.Sdr)
-            Array.Clear(tdi);
+        tdi ??= new byte[byteCount];
+
+        if (trackSticky)
+        {
+            if (mask is not null)
+                stickyMask = mask;
+            else if (tdo is not null && stickyMask is not null && stickyMask.Length == byteCount)
+                mask = stickyMask;
+        }
 
         return CommandResult<SvfOperation>.Ok(new SvfOperation(line, kind, Scan: new SvfScanData(bitCount, tdi, tdo, mask)));
     }
 
-    private static bool TryParseSvfHex(string hex, int bitCount, out byte[] lsbFirstBytes)
+    private static bool TryValidateSvfHex(ReadOnlySpan<char> hex, int bitCount)
+    {
+        int byteCount = (bitCount + 7) / 8;
+        int nibbleCount = 0;
+        for (int i = 0; i < hex.Length; i++)
+        {
+            char c = hex[i];
+            if (char.IsWhiteSpace(c)) continue;
+            if (ParseHexNibble(c) < 0) return false;
+            nibbleCount++;
+        }
+        return byteCount == 0
+            ? nibbleCount == 0 || (nibbleCount == 1 && hex.Contains('0'))
+            : nibbleCount > 0 && nibbleCount <= byteCount * 2;
+    }
+
+    private static bool TryParseSvfHex(ReadOnlySpan<char> hex, int bitCount, out byte[] lsbFirstBytes)
     {
         int byteCount = (bitCount + 7) / 8;
         lsbFirstBytes = new byte[byteCount];
-        if (byteCount == 0)
-            return hex.Length == 0 || hex == "0";
-        string clean = hex.Replace(" ", string.Empty);
-        if (clean.Length == 0 || clean.Length > byteCount * 2)
-            return false;
-        if ((clean.Length & 1) != 0)
-            clean = "0" + clean;
 
-        // SVF hex strings are MSB-first; byte[0] of lsbFirstBytes corresponds to the rightmost hex byte.
-        int parsedBytes = clean.Length / 2;
-        for (int i = 0; i < parsedBytes; i++)
+        int nibbleCount = 0;
+        for (int i = 0; i < hex.Length; i++)
         {
-            if (!byte.TryParse(clean.AsSpan(clean.Length - 2 - i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
-                return false;
-            lsbFirstBytes[i] = b;
+            char c = hex[i];
+            if (char.IsWhiteSpace(c)) continue;
+            if (ParseHexNibble(c) < 0) return false;
+            nibbleCount++;
         }
+
+        if (byteCount == 0)
+            return nibbleCount == 0 || (nibbleCount == 1 && hex.Contains('0'));
+        if (nibbleCount == 0 || nibbleCount > byteCount * 2)
+            return false;
+
+        // Decode MSB-first SVF hex digits right-to-left into LSB-first bytes with zero heap string allocations.
+        int dstByte = 0;
+        bool lowNibble = true;
+        int currentByte = 0;
+        for (int i = hex.Length - 1; i >= 0; i--)
+        {
+            char c = hex[i];
+            if (char.IsWhiteSpace(c)) continue;
+            int nib = ParseHexNibble(c);
+            if (lowNibble)
+            {
+                currentByte = nib;
+                lowNibble = false;
+            }
+            else
+            {
+                lsbFirstBytes[dstByte++] = (byte)(currentByte | (nib << 4));
+                lowNibble = true;
+            }
+        }
+        if (!lowNibble)
+            lsbFirstBytes[dstByte] = (byte)currentByte;
+
         return true;
     }
+
+    private static int ParseHexNibble(char c) => c switch
+    {
+        >= '0' and <= '9' => c - '0',
+        >= 'a' and <= 'f' => c - 'a' + 10,
+        >= 'A' and <= 'F' => c - 'A' + 10,
+        _ => -1,
+    };
 
     /// <summary>Parses standard SVF state names into <see cref="TapState"/>.</summary>
     public static bool TryParseState(string name, out TapState state)

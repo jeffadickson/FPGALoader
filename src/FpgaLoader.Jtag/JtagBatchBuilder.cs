@@ -153,6 +153,12 @@ public sealed class JtagBatchBuilder
         var shiftState = isIr ? TapState.ShiftIr : TapState.ShiftDr;
         var exitState = isIr ? TapState.Exit1Ir : TapState.Exit1Dr;
 
+        // IEEE 1149.1 / SVF requires entering Capture-* and updating any paused register before a new scan.
+        if (isIr && CurrentState is TapState.CaptureIr or TapState.ShiftIr or TapState.Exit1Ir or TapState.PauseIr or TapState.Exit2Ir)
+            MoveTo(TapState.UpdateIr);
+        else if (!isIr && CurrentState is TapState.CaptureDr or TapState.ShiftDr or TapState.Exit1Dr or TapState.PauseDr or TapState.Exit2Dr)
+            MoveTo(TapState.UpdateDr);
+
         MoveTo(shiftState);
         if (bitCount == 0)
         {

@@ -31,6 +31,8 @@ public static class BpiFlashEngine
         int writeBufferBytes = maxBufExp > 0 && maxBufExp <= 16 ? (1 << maxBufExp) : 1;
 
         int regionCount = cfiBytes[0x2C];
+        if (regionCount == 0)
+            return CommandResult<BpiCfiGeometry>.Fail(CommandError.Validation("invalid_cfi_regions", "CFI table declares zero erase block regions."));
         var regions = new List<(int, int)>(regionCount);
         for (int r = 0; r < regionCount; r++)
         {

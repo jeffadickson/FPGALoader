@@ -72,6 +72,8 @@ public static class SfdpParser
         long sizeBytes;
         if ((dw2 & 0x8000_0000u) == 0)
         {
+            if (dw2 < 7)
+                return CommandResult<SfdpParameters>.Fail(CommandError.Validation("invalid_sfdp_density", "SFDP linear density is smaller than 1 byte."));
             sizeBytes = ((long)dw2 + 1L) / 8L;
         }
         else

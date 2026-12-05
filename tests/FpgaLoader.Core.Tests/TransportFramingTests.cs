@@ -14,13 +14,37 @@ public sealed class TransportFramingTests
         public List<byte[]> BulkWrites { get; } = [];
         public Queue<byte[]> BulkReads { get; } = new();
         public List<(byte Request, ushort Value, ushort Index, int Len)> ControlCalls { get; } = [];
+        public byte DfuState { get; set; } = 2; // dfuIDLE
+        public byte DfuStatusCode { get; set; }
+        public Queue<byte[]>? DfuStatusScript { get; set; }
 
         public ValueTask<CommandResult<int>> ControlTransferAsync(
             byte requestType, byte request, ushort value, ushort index, Memory<byte> data, int timeoutMs, CancellationToken cancellationToken)
         {
             ControlCalls.Add((request, value, index, data.Length));
-            if (request == 3 && data.Length >= 6) // DFU_GETSTATUS
+            if (request == 1) // DFU_DNLOAD
+            {
+                DfuState = data.Length > 0 ? (byte)5 : (byte)6; // dfuDNLOAD-IDLE vs dfuMANIFEST-SYNC
+            }
+            else if (request == 4) // DFU_CLRSTATUS
+            {
+                DfuStatusCode = 0;
+                DfuState = 2; // dfuIDLE
+            }
+            else if (request == 3 && data.Length >= 6) // DFU_GETSTATUS
+            {
+                if (DfuStatusScript is { Count: > 0 })
+                {
+                    byte[] next = DfuStatusScript.Dequeue();
+                    next.AsSpan(0, Math.Min(next.Length, data.Length)).CopyTo(data.Span);
+                    return ValueTask.FromResult(CommandResult<int>.Ok(Math.Min(next.Length, data.Length)));
+                }
                 data.Span.Clear();
+                data.Span[0] = DfuStatusCode;
+                data.Span[1] = 1; // 1 ms poll timeout
+                data.Span[4] = DfuState;
+                if (DfuState == 6) DfuState = 2; // transition dfuMANIFEST-SYNC -> dfuIDLE
+            }
             return ValueTask.FromResult(CommandResult<int>.Ok(data.Length));
         }
 

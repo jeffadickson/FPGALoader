@@ -12,6 +12,51 @@ public sealed class AdapterSessionPool : IDisposable
     {
         public SemaphoreSlim Semaphore { get; } = new(1, 1);
         public int ActiveCount;
+        public bool Disposed;
+
+        public bool TryEnter(ref int poolDisposed)
+        {
+            lock (this)
+            {
+                if (Disposed || Volatile.Read(ref poolDisposed) != 0)
+                    return false;
+                ActiveCount++;
+                return true;
+            }
+        }
+
+        public void ReleaseAndDisposeIfPoolDisposed(ConcurrentDictionary<string, GateEntry> gates, string key, ref int poolDisposed)
+        {
+            bool disposeNow;
+            lock (this)
+            {
+                ActiveCount--;
+                disposeNow = !Disposed && ActiveCount == 0 && Volatile.Read(ref poolDisposed) != 0;
+                if (disposeNow)
+                    Disposed = true;
+            }
+            if (disposeNow)
+            {
+                gates.TryRemove(key, out _);
+                Semaphore.Dispose();
+            }
+        }
+
+        public void TryDisposeIfIdle(ConcurrentDictionary<string, GateEntry> gates, string key)
+        {
+            bool disposeNow;
+            lock (this)
+            {
+                disposeNow = !Disposed && ActiveCount == 0;
+                if (disposeNow)
+                    Disposed = true;
+            }
+            if (disposeNow)
+            {
+                gates.TryRemove(key, out _);
+                Semaphore.Dispose();
+            }
+        }
     }
 
     private readonly ConcurrentDictionary<string, GateEntry> gates = new(StringComparer.Ordinal);
@@ -32,12 +77,22 @@ public sealed class AdapterSessionPool : IDisposable
         ArgumentNullException.ThrowIfNull(operation);
 
         string normalizedKey = adapterKey.Trim().ToLowerInvariant();
-        var entry = gates.GetOrAdd(normalizedKey, static _ => new GateEntry());
-        Interlocked.Increment(ref entry.ActiveCount);
+        GateEntry entry;
+        while (true)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
+            var candidate = gates.GetOrAdd(normalizedKey, static _ => new GateEntry());
+            if (candidate.TryEnter(ref disposed))
+            {
+                entry = candidate;
+                break;
+            }
+            gates.TryRemove(new KeyValuePair<string, GateEntry>(normalizedKey, candidate));
+        }
+
         bool entered = false;
         try
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
             await entry.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
             entered = true;
             return await operation(cancellationToken).ConfigureAwait(false);
@@ -46,13 +101,7 @@ public sealed class AdapterSessionPool : IDisposable
         {
             if (entered)
                 entry.Semaphore.Release();
-            if (Interlocked.Decrement(ref entry.ActiveCount) == 0 && Volatile.Read(ref disposed) != 0)
-            {
-                if (gates.TryRemove(normalizedKey, out var removed))
-                    removed.Semaphore.Dispose();
-                else
-                    entry.Semaphore.Dispose();
-            }
+            entry.ReleaseAndDisposeIfPoolDisposed(gates, normalizedKey, ref disposed);
         }
     }
 
@@ -63,9 +112,6 @@ public sealed class AdapterSessionPool : IDisposable
             return;
 
         foreach (var kv in gates)
-        {
-            if (Volatile.Read(ref kv.Value.ActiveCount) == 0 && gates.TryRemove(kv.Key, out var idle))
-                idle.Semaphore.Dispose();
-        }
+            kv.Value.TryDisposeIfIdle(gates, kv.Key);
     }
 }

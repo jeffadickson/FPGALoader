@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using FpgaLoader.Abstractions.Commands;
@@ -6,10 +9,44 @@ using FpgaLoader.Catalog;
 
 namespace FpgaLoader.Transports.Usb;
 
+internal static class NativeLibResolver
+{
+    private static int initialized;
+
+    public static void EnsureRegistered()
+    {
+        if (Interlocked.CompareExchange(ref initialized, 1, 0) != 0)
+            return;
+
+        NativeLibrary.SetDllImportResolver(typeof(NativeLibResolver).Assembly, Resolve);
+    }
+
+    private static nint Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        ReadOnlySpan<string> candidates = libraryName switch
+        {
+            "libusb-1.0" when OperatingSystem.IsLinux() => ["libusb-1.0.so.0", "libusb-1.0.so", "libusb-1.0"],
+            "libusb-1.0" when OperatingSystem.IsMacOS() => ["libusb-1.0.0.dylib", "libusb-1.0.dylib", "/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib"],
+            "hidapi" when OperatingSystem.IsLinux() => ["libhidapi-hidraw.so.0", "libhidapi-libusb.so.0", "libhidapi.so.0", "hidapi"],
+            "hidapi" when OperatingSystem.IsMacOS() => ["libhidapi.0.dylib", "libhidapi.dylib", "/opt/homebrew/lib/libhidapi.dylib", "/usr/local/lib/libhidapi.dylib"],
+            _ => [libraryName]
+        };
+
+        foreach (string candidate in candidates)
+        {
+            if (NativeLibrary.TryLoad(candidate, assembly, searchPath, out nint handle))
+                return handle;
+        }
+        return 0;
+    }
+}
+
 /// <summary>NativeAOT-compatible <c>[LibraryImport]</c> interop over <c>libusb-1.0</c>.</summary>
 internal static partial class LibUsbNative
 {
     private const string LibName = "libusb-1.0";
+
+    static LibUsbNative() => NativeLibResolver.EnsureRegistered();
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct DeviceDescriptor
@@ -82,22 +119,47 @@ internal static partial class HidApiNative
 {
     private const string LibName = "hidapi";
 
+    static HidApiNative() => NativeLibResolver.EnsureRegistered();
+
     [LibraryImport(LibName, EntryPoint = "hid_init")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int Init();
 
     [LibraryImport(LibName, EntryPoint = "hid_exit")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int Exit();
 
     [LibraryImport(LibName, EntryPoint = "hid_open")]
-    internal static partial nint Open(ushort vid, ushort pid, [MarshalAs(UnmanagedType.LPWStr)] string? serialNumber);
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static unsafe partial nint OpenRaw(ushort vid, ushort pid, void* serialNumber);
+
+    internal static unsafe nint Open(ushort vid, ushort pid, string? serialNumber)
+    {
+        if (serialNumber is null)
+            return OpenRaw(vid, pid, null);
+
+        if (OperatingSystem.IsWindows())
+        {
+            fixed (char* ptr = serialNumber)
+                return OpenRaw(vid, pid, ptr);
+        }
+
+        // POSIX/macOS LP64 wchar_t is 32-bit UTF-32
+        byte[] utf32 = Encoding.UTF32.GetBytes(serialNumber + "\0");
+        fixed (byte* ptr = utf32)
+            return OpenRaw(vid, pid, ptr);
+    }
 
     [LibraryImport(LibName, EntryPoint = "hid_close")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void Close(nint dev);
 
     [LibraryImport(LibName, EntryPoint = "hid_write")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static unsafe partial int Write(nint dev, byte* data, nuint length);
 
     [LibraryImport(LibName, EntryPoint = "hid_read_timeout")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static unsafe partial int ReadTimeout(nint dev, byte* data, nuint length, int milliseconds);
 }
 
@@ -195,6 +257,9 @@ public static class UsbDeviceEnumerator
                 return CommandResult<IUsbEndpointIo>.Fail(CommandError.Execution("libusb_init_failed", $"libusb_init failed ({rc})."));
 
             nint count = LibUsbNative.GetDeviceList(ctx, out list);
+            if (count < 0)
+                return CommandResult<IUsbEndpointIo>.Fail(CommandError.Execution("libusb_device_list_failed", $"libusb_get_device_list failed ({count})."));
+
             var candidates = new List<nint>();
             for (nint i = 0; i < count; i++)
             {
@@ -279,6 +344,7 @@ internal sealed class LibUsbEndpointIo : IUsbEndpointIo
     private nint ctx;
     private nint handle;
     private readonly int interfaceNumber;
+    private int disposed;
 
     public LibUsbEndpointIo(nint ctx, nint handle, int interfaceNumber)
     {
@@ -287,13 +353,39 @@ internal sealed class LibUsbEndpointIo : IUsbEndpointIo
         this.interfaceNumber = interfaceNumber;
     }
 
+    ~LibUsbEndpointIo() => ReleaseUnmanaged();
+
+    private void ReleaseUnmanaged()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
+
+        nint h = Interlocked.Exchange(ref handle, 0);
+        if (h != 0)
+        {
+            _ = LibUsbNative.ReleaseInterface(h, interfaceNumber);
+            LibUsbNative.Close(h);
+        }
+
+        nint c = Interlocked.Exchange(ref ctx, 0);
+        if (c != 0)
+            LibUsbNative.Exit(c);
+    }
+
     public unsafe ValueTask<CommandResult<int>> ControlTransferAsync(
         byte requestType, byte request, ushort value, ushort index, Memory<byte> data, int timeoutMs, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref disposed) != 0)
+            return ValueTask.FromResult(CommandResult<int>.Fail(CommandError.Execution("usb_disposed", "USB endpoint handle has been disposed.")));
+        if (data.Length > ushort.MaxValue)
+            return ValueTask.FromResult(CommandResult<int>.Fail(CommandError.Validation("usb_control_too_large", $"USB control payload length {data.Length} exceeds {ushort.MaxValue}.")));
+
+        nint h = Volatile.Read(ref handle);
         fixed (byte* ptr = data.Span)
         {
-            int rc = LibUsbNative.ControlTransfer(handle, requestType, request, value, index, ptr, (ushort)data.Length, (uint)timeoutMs);
+            int rc = LibUsbNative.ControlTransfer(h, requestType, request, value, index, ptr, (ushort)data.Length, (uint)Math.Max(0, timeoutMs));
+            GC.KeepAlive(this);
             return ValueTask.FromResult(rc >= 0
                 ? CommandResult<int>.Ok(rc)
                 : CommandResult<int>.Fail(CommandError.Execution("usb_control_failed", $"libusb control transfer failed ({rc}).")));
@@ -304,12 +396,27 @@ internal sealed class LibUsbEndpointIo : IUsbEndpointIo
         byte endpointOut, ReadOnlyMemory<byte> data, int timeoutMs, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref disposed) != 0)
+            return ValueTask.FromResult(CommandResult<int>.Fail(CommandError.Execution("usb_disposed", "USB endpoint handle has been disposed.")));
+        if (data.IsEmpty)
+            return ValueTask.FromResult(CommandResult<int>.Ok(0));
+
+        nint h = Volatile.Read(ref handle);
         fixed (byte* ptr = data.Span)
         {
-            int rc = LibUsbNative.BulkTransfer(handle, endpointOut, ptr, data.Length, out int transferred, (uint)timeoutMs);
-            return ValueTask.FromResult(rc == 0
-                ? CommandResult<int>.Ok(transferred)
-                : CommandResult<int>.Fail(CommandError.Execution("usb_bulk_write_failed", $"libusb bulk write failed ({rc}).")));
+            int totalSent = 0;
+            while (totalSent < data.Length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int rc = LibUsbNative.BulkTransfer(h, endpointOut, ptr + totalSent, data.Length - totalSent, out int transferred, (uint)Math.Max(0, timeoutMs));
+                GC.KeepAlive(this);
+                if (rc != 0)
+                    return ValueTask.FromResult(CommandResult<int>.Fail(CommandError.Execution("usb_bulk_write_failed", $"libusb bulk write failed ({rc}) after {totalSent}/{data.Length} bytes.")));
+                if (transferred <= 0)
+                    return ValueTask.FromResult(CommandResult<int>.Fail(CommandError.Execution("usb_bulk_write_stalled", $"libusb bulk write made zero progress at {totalSent}/{data.Length} bytes.")));
+                totalSent += transferred;
+            }
+            return ValueTask.FromResult(CommandResult<int>.Ok(totalSent));
         }
     }
 
@@ -317,29 +424,36 @@ internal sealed class LibUsbEndpointIo : IUsbEndpointIo
         byte endpointIn, int maxBytes, int timeoutMs, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        byte[] buf = new byte[maxBytes];
-        fixed (byte* ptr = buf)
+        if (Volatile.Read(ref disposed) != 0)
+            return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("usb_disposed", "USB endpoint handle has been disposed.")));
+        if (maxBytes < 0)
+            return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Validation("invalid_usb_read_length", $"maxBytes ({maxBytes}) must be non-negative.")));
+        if (maxBytes == 0)
+            return ValueTask.FromResult(CommandResult<byte[]>.Ok([]));
+
+        nint h = Volatile.Read(ref handle);
+        byte[] pooled = ArrayPool<byte>.Shared.Rent(maxBytes);
+        try
         {
-            int rc = LibUsbNative.BulkTransfer(handle, endpointIn, ptr, maxBytes, out int transferred, (uint)timeoutMs);
-            if (rc != 0)
-                return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("usb_bulk_read_failed", $"libusb bulk read failed ({rc}).")));
-            return ValueTask.FromResult(CommandResult<byte[]>.Ok(transferred == buf.Length ? buf : buf[..transferred]));
+            fixed (byte* ptr = pooled)
+            {
+                int rc = LibUsbNative.BulkTransfer(h, endpointIn, ptr, maxBytes, out int transferred, (uint)Math.Max(0, timeoutMs));
+                GC.KeepAlive(this);
+                if (rc != 0)
+                    return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("usb_bulk_read_failed", $"libusb bulk read failed ({rc}).")));
+                return ValueTask.FromResult(CommandResult<byte[]>.Ok(transferred > 0 ? pooled.AsSpan(0, Math.Min(transferred, maxBytes)).ToArray() : []));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(pooled);
         }
     }
 
     public ValueTask DisposeAsync()
     {
-        if (handle != 0)
-        {
-            _ = LibUsbNative.ReleaseInterface(handle, interfaceNumber);
-            LibUsbNative.Close(handle);
-            handle = 0;
-        }
-        if (ctx != 0)
-        {
-            LibUsbNative.Exit(ctx);
-            ctx = 0;
-        }
+        ReleaseUnmanaged();
+        GC.SuppressFinalize(this);
         return ValueTask.CompletedTask;
     }
 }

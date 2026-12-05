@@ -5,6 +5,7 @@ using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Commands;
+using LogForge.StaticLogger;
 
 namespace FpgaLoader.Cli.Compat;
 
@@ -31,18 +32,18 @@ public static class CompatArgTranslator
         stderr ??= Console.Error;
         var svc = service ?? new ProgrammerService(HostAuthorizationPolicy.InteractiveCli);
 
-        string? board = null, cable = null, fileType = null, bridge = null, serial = null, channel = null, pins = null;
-        string? remoteIp = null, regName = null, targetFlash = "primary", legacyLib = null, tracePath = null, overlay = null;
+        string? board = null, cable = null, part = null, fileType = null, bridge = null, serial = null, channel = null, pins = null;
+        string? remoteIp = null, regName = null, targetFlash = "primary", legacyLib = null, tracePath = null, overlay = null, expectedSha256 = null;
         uint? freq = null;
         ushort? vid = null, pid = null;
+        byte? bus = null, dev = null, altSetting = null;
         int? indexChain = null, remotePort = null, dumpSize = null;
         long offset = 0;
-        byte altSetting = 0;
-        bool writeFlash = false, writeSram = false, reset = false, detect = false, scanUsb = false;
+        bool writeFlash = false, writeSram = false, reset = false, detect = false, scanUsb = false, withFlash = false;
         bool listBoards = false, listCables = false, listFpga = false, dumpFlash = false, verify = false;
         bool unprotect = false, protect = false, bulkErase = false, externalFlash = false, skipLoadBridge = false;
         bool skipReset = false, invertEdge = false, readDna = false, readStatus = false, useDfu = false, useXvc = false;
-        bool dryRun = false, simulate = false, help = false;
+        bool dryRun = false, simulate = false, help = false, verbose = false;
         var miscDevices = new List<string>();
         var positional = new List<string>();
 
@@ -52,11 +53,12 @@ public static class CompatArgTranslator
             if (a is "-h" or "--help") { help = true; continue; }
             if (a is "-b" or "--board") { if (!TryNext(args, ref i, out board)) return BadArg(stderr, a); continue; }
             if (a is "-c" or "--cable") { if (!TryNext(args, ref i, out cable)) return BadArg(stderr, a); continue; }
+            if (a == "--part") { if (!TryNext(args, ref i, out part)) return BadArg(stderr, a); continue; }
             if (a is "-f" or "--write-flash") { writeFlash = true; continue; }
             if (a is "-m" or "--write-sram") { writeSram = true; continue; }
             if (a is "-r" or "--reset") { reset = true; continue; }
             if (a is "-o" or "--offset") { if (!TryNextLong(args, ref i, out offset)) return BadArg(stderr, a); continue; }
-            if (a is "-v" or "--verbose") { continue; }
+            if (a is "-v" or "--verbose") { verbose = true; continue; }
             if (a == "--detect") { detect = true; continue; }
             if (a == "--scan-usb") { scanUsb = true; continue; }
             if (a == "--list-boards") { listBoards = true; continue; }
@@ -69,6 +71,7 @@ public static class CompatArgTranslator
             if (a == "--protect-flash") { protect = true; continue; }
             if (a == "--bulk-erase") { bulkErase = true; continue; }
             if (a == "--external-flash") { externalFlash = true; continue; }
+            if (a == "--with-flash") { withFlash = true; continue; }
             if (a == "--target-flash") { if (!TryNext(args, ref i, out targetFlash)) return BadArg(stderr, a); continue; }
             if (a is "-B" or "--bridge") { if (!TryNext(args, ref i, out bridge)) return BadArg(stderr, a); continue; }
             if (a == "--skip-load-bridge") { skipLoadBridge = true; continue; }
@@ -80,6 +83,8 @@ public static class CompatArgTranslator
             if (a == "--invert-read-edge") { invertEdge = true; continue; }
             if (a == "--vid") { if (!TryNextU16(args, ref i, out ushort v)) return BadArg(stderr, a); vid = v; continue; }
             if (a == "--pid") { if (!TryNextU16(args, ref i, out ushort p)) return BadArg(stderr, a); pid = p; continue; }
+            if (a == "--bus") { if (!TryNextByte(args, ref i, out byte b)) return BadArg(stderr, a); bus = b; continue; }
+            if (a == "--dev") { if (!TryNextByte(args, ref i, out byte d)) return BadArg(stderr, a); dev = d; continue; }
             if (a == "--ftdi-serial") { if (!TryNext(args, ref i, out serial)) return BadArg(stderr, a); continue; }
             if (a == "--ftdi-channel") { if (!TryNext(args, ref i, out channel)) return BadArg(stderr, a); continue; }
             if (a == "--pins") { if (!TryNext(args, ref i, out pins)) return BadArg(stderr, a); continue; }
@@ -100,6 +105,7 @@ public static class CompatArgTranslator
             if (a == "--libftdi") { if (!TryNext(args, ref i, out legacyLib)) return BadArg(stderr, a); continue; }
             if (a == "--trace") { if (!TryNext(args, ref i, out tracePath)) return BadArg(stderr, a); continue; }
             if (a == "--catalog-overlay") { if (!TryNext(args, ref i, out overlay)) return BadArg(stderr, a); continue; }
+            if (a == "--expected-sha256") { if (!TryNext(args, ref i, out expectedSha256)) return BadArg(stderr, a); continue; }
             if (a == "--dry-run") { dryRun = true; continue; }
             if (a == "--simulate") { simulate = true; continue; }
             if (a.StartsWith('-'))
@@ -113,18 +119,56 @@ public static class CompatArgTranslator
         if (help || args.Length == 0)
         {
             await stdout.WriteLineAsync("openfpgaloader-cs: openFPGALoader-compatible CLI backed by FPGALoader CommandRegistry.").ConfigureAwait(false);
-            await stdout.WriteLineAsync("Supports -b/--board, -c/--cable, -f/--write-flash, -m/--write-sram, -r/--reset, --detect, --scan-usb, --list-boards, --list-cables, --list-fpga, --dump-flash, --verify, --bulk-erase, --unprotect-flash, --protect-flash, --read-dna, --read-status, --read-register, --dry-run, --simulate.").ConfigureAwait(false);
+            await stdout.WriteLineAsync(
+                "Options: -b/--board, -c/--cable, --part, -f/--write-flash, -m/--write-sram, -r/--reset, -o/--offset, -v/--verbose, " +
+                "--detect, --scan-usb, --list-boards, --list-cables, --list-fpga, --dump-flash, --file-size, --verify, " +
+                "--bulk-erase, --unprotect-flash, --protect-flash, --external-flash, --with-flash, --target-flash, -B/--bridge, " +
+                "--skip-load-bridge, --skip-reset, --index-chain, --misc-device, --file-type, --freq, --invert-read-edge, " +
+                "--vid, --pid, --bus, --dev, --ftdi-serial, --ftdi-channel, --pins, -D/--read-dna, --read-status, --read-register, " +
+                "--dfu, --altsetting, --xvc, --ip, --port, --libftdi, --trace, --catalog-overlay, --expected-sha256, --dry-run, --simulate.").ConfigureAwait(false);
             return 0;
         }
+
+        if (writeFlash && writeSram)
+            return BadArgConflict(stderr, "Cannot specify both --write-flash (-f) and --write-sram (-m).");
+        if (protect && unprotect)
+            return BadArgConflict(stderr, "Cannot specify both --protect-flash and --unprotect-flash.");
+        if ((listBoards ? 1 : 0) + (listCables ? 1 : 0) + (listFpga ? 1 : 0) > 1)
+            return BadArgConflict(stderr, "Cannot combine --list-boards, --list-cables, and --list-fpga.");
+        if ((readDna ? 1 : 0) + (readStatus ? 1 : 0) + (!string.IsNullOrWhiteSpace(regName) ? 1 : 0) > 1)
+            return BadArgConflict(stderr, "Cannot combine --read-dna, --read-status, and --read-register.");
+        if ((readDna || readStatus || !string.IsNullOrWhiteSpace(regName)) &&
+            (writeFlash || writeSram || reset || detect || dumpFlash || bulkErase || protect || scanUsb))
+            return BadArgConflict(stderr, "Cannot combine device inspect flags with flash/SRAM/reset/detect/scan actions.");
+        if (dumpFlash && (writeFlash || writeSram || reset || detect || bulkErase || protect || scanUsb))
+            return BadArgConflict(stderr, "Cannot combine --dump-flash with write/erase/reset/detect/scan actions.");
+        if (dumpFlash && (verify || unprotect || skipReset))
+            return BadArgConflict(stderr, "Cannot combine --dump-flash with --verify, --unprotect-flash, or --skip-reset.");
+        if (scanUsb && (writeFlash || writeSram || reset || detect || bulkErase || protect))
+            return BadArgConflict(stderr, "Cannot combine --scan-usb with programming/detect actions.");
+        if (reset && (writeFlash || writeSram || bulkErase))
+            return BadArgConflict(stderr, "Cannot combine --reset (-r) with --write-flash, --write-sram, or --bulk-erase.");
+        if (positional.Count > 0 &&
+            (listBoards || listCables || listFpga || scanUsb || detect || readDna || readStatus ||
+             !string.IsNullOrWhiteSpace(regName) || protect || reset || (unprotect && !writeFlash && !bulkErase)))
+        {
+            return BadArgConflict(stderr, $"Unexpected file argument '{positional[0]}' for non-file command flags.");
+        }
+
+        if (verbose)
+            LogForgeTelemetry.ConfigureHost(new LogForgeOptions(StaticLogLevel.Debug, EnableBacktrace: true));
 
         var conn = new AdapterConnectionOptions(
             BoardId: board,
             CableId: cable,
+            PartId: part,
             FrequencyHz: freq,
             VendorId: vid,
             ProductId: pid,
             Serial: serial,
             InterfaceChannel: channel,
+            BusNumber: bus,
+            DeviceAddress: dev,
             IndexChain: indexChain,
             MiscDevices: miscDevices,
             Pins: pins,
@@ -139,95 +183,120 @@ public static class CompatArgTranslator
             TracePath: tracePath,
             CatalogOverlayPath: overlay);
 
-        if (listBoards || listCables || listFpga)
+        try
         {
-            string kind = listBoards ? "boards" : listCables ? "cables" : "fpgas";
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<CatalogListRequest, CatalogListResponse>(
-                "catalog.list", new(kind, overlay), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (listBoards || listCables || listFpga)
+            {
+                string kind = listBoards ? "boards" : listCables ? "cables" : "fpgas";
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<CatalogListRequest, CatalogListResponse>(
+                    "catalog.list", new(kind, overlay), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
 
-        if (scanUsb)
+            if (scanUsb)
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<UsbScanRequest, UsbDeviceInfo[]>(
+                    "usb.scan", new(simulate, overlay), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (detect)
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DetectRequest, DetectResponse>(
+                    "chain.detect", new(conn, writeFlash || withFlash), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (readDna)
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DeviceInspectRequest, DeviceInspectResponse>(
+                    "device.inspect", new(conn, "dna"), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (readStatus)
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DeviceInspectRequest, DeviceInspectResponse>(
+                    "device.inspect", new(conn, "status"), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (!string.IsNullOrWhiteSpace(regName))
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DeviceInspectRequest, DeviceInspectResponse>(
+                    "device.inspect", new(conn, "register", regName), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (dumpFlash)
+            {
+                string outFile = positional.FirstOrDefault() ?? "flash_dump.bin";
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashDumpRequest, FlashDumpReceipt>(
+                    "flash.dump", new(conn, outFile, offset, dumpSize ?? 65536, externalFlash, bridge, skipLoadBridge), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (protect || (unprotect && positional.Count == 0 && !bulkErase))
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashProtectRequest, Unit>(
+                    "flash.protect", new(conn, protect, bridge, skipLoadBridge), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (bulkErase && positional.Count == 0)
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashEraseRequest, Unit>(
+                    "flash.erase", new(conn, offset, 4096, true, unprotect, bridge, skipLoadBridge), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (reset && positional.Count == 0)
+            {
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<AdapterConnectionOptions, Unit>(
+                    "device.reset", conn, cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (positional.Count == 0)
+            {
+                await stderr.WriteLineAsync("Expected a bitstream/SVF file path or an inspection/action flag.").ConfigureAwait(false);
+                return 2;
+            }
+
+            string filePath = positional[0];
+            bool isSvf = string.Equals(fileType, "svf", StringComparison.OrdinalIgnoreCase) ||
+                         (string.IsNullOrWhiteSpace(fileType) && filePath.EndsWith(".svf", StringComparison.OrdinalIgnoreCase));
+            bool hasFlashOnlyFlags = verify || bulkErase || unprotect || externalFlash || offset != 0 || bridge is not null || skipLoadBridge;
+            if (isSvf)
+            {
+                if (hasFlashOnlyFlags || skipReset)
+                    return BadArgConflict(stderr, "SVF execution does not accept flash-only or --skip-reset flags.");
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<SvfRunRequest, SvfRunReceipt>(
+                    "svf.run", new(conn, filePath, dryRun, expectedSha256), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            if (writeFlash)
+            {
+                if (skipReset)
+                    return BadArgConflict(stderr, "Cannot combine --write-flash (-f) with --skip-reset.");
+                return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashWriteRequest, FlashWriteReceipt>(
+                    "flash.write",
+                    new(conn, filePath, fileType, offset, verify, bulkErase, unprotect, externalFlash, targetFlash ?? "primary", bridge, skipLoadBridge, dryRun, expectedSha256),
+                    cancellationToken), stdout, stderr).ConfigureAwait(false);
+            }
+
+            // Default (or -m / --write-sram): volatile SRAM load
+            if (hasFlashOnlyFlags)
+                return BadArgConflict(stderr, "SRAM programming cannot be combined with flash-only flags (--verify, --offset, --bulk-erase, --unprotect-flash, --external-flash, --bridge, --skip-load-bridge).");
+            _ = writeSram;
+            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<SramLoadRequest, SramLoadReceipt>(
+                "sram.load", new(conn, filePath, fileType, dryRun, skipReset, expectedSha256), cancellationToken), stdout, stderr).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
         {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<UsbScanRequest, UsbDeviceInfo[]>(
-                "usb.scan", new(simulate, overlay), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            return 130;
         }
-
-        if (detect)
+        finally
         {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DetectRequest, DetectResponse>(
-                "chain.detect", new(conn, writeFlash), cancellationToken), stdout, stderr).ConfigureAwait(false);
+            Log.Flush(TimeSpan.FromMilliseconds(250));
         }
+    }
 
-        if (readDna)
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DeviceInspectRequest, DeviceInspectResponse>(
-                "device.inspect", new(conn, "dna"), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (readStatus)
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DeviceInspectRequest, DeviceInspectResponse>(
-                "device.inspect", new(conn, "status"), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (!string.IsNullOrWhiteSpace(regName))
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<DeviceInspectRequest, DeviceInspectResponse>(
-                "device.inspect", new(conn, "register", regName), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (dumpFlash)
-        {
-            string outFile = positional.FirstOrDefault() ?? "flash_dump.bin";
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashDumpRequest, FlashDumpReceipt>(
-                "flash.dump", new(conn, outFile, offset, dumpSize ?? 65536, externalFlash, bridge, skipLoadBridge), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (protect || (unprotect && positional.Count == 0 && !bulkErase))
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashProtectRequest, Unit>(
-                "flash.protect", new(conn, protect, bridge, skipLoadBridge), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (bulkErase && positional.Count == 0)
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashEraseRequest, Unit>(
-                "flash.erase", new(conn, offset, 4096, true, unprotect, bridge, skipLoadBridge), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (reset && positional.Count == 0)
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<AdapterConnectionOptions, Unit>(
-                "device.reset", conn, cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (positional.Count == 0)
-        {
-            await stderr.WriteLineAsync("Expected a bitstream/SVF file path or an inspection/action flag.").ConfigureAwait(false);
-            return 2;
-        }
-
-        string filePath = positional[0];
-        bool isSvf = string.Equals(fileType, "svf", StringComparison.OrdinalIgnoreCase) ||
-                     filePath.EndsWith(".svf", StringComparison.OrdinalIgnoreCase);
-        if (isSvf)
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<SvfRunRequest, SvfRunReceipt>(
-                "svf.run", new(conn, filePath, dryRun), cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        if (writeFlash)
-        {
-            return await RunAndPrintAsync(svc.Registry.ExecuteAsync<FlashWriteRequest, FlashWriteReceipt>(
-                "flash.write",
-                new(conn, filePath, fileType, offset, verify, bulkErase, unprotect, externalFlash, targetFlash ?? "primary", bridge, skipLoadBridge, dryRun),
-                cancellationToken), stdout, stderr).ConfigureAwait(false);
-        }
-
-        // Default (or -m / --write-sram): volatile SRAM load
-        _ = writeSram;
-        return await RunAndPrintAsync(svc.Registry.ExecuteAsync<SramLoadRequest, SramLoadReceipt>(
-            "sram.load", new(conn, filePath, fileType, dryRun, skipReset), cancellationToken), stdout, stderr).ConfigureAwait(false);
+    private static int BadArgConflict(TextWriter stderr, string message)
+    {
+        stderr.WriteLine(message);
+        return 2;
     }
 
     private static async Task<int> RunAndPrintAsync<T>(
@@ -261,7 +330,11 @@ public static class CompatArgTranslator
     private static bool TryNextInt(string[] args, ref int i, out int val)
     {
         val = 0;
-        return i + 1 < args.Length && int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out val);
+        if (i + 1 >= args.Length) return false;
+        string raw = args[++i];
+        return raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? int.TryParse(raw.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out val)
+            : int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out val);
     }
 
     private static bool TryNextUInt(string[] args, ref int i, out uint val)
@@ -288,5 +361,15 @@ public static class CompatArgTranslator
         return raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             ? ushort.TryParse(raw.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out val)
             : ushort.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out val);
+    }
+
+    private static bool TryNextByte(string[] args, ref int i, out byte val)
+    {
+        val = 0;
+        if (i + 1 >= args.Length) return false;
+        string raw = args[++i];
+        return raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? byte.TryParse(raw.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out val)
+            : byte.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out val);
     }
 }

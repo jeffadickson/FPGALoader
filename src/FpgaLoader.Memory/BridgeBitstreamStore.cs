@@ -38,46 +38,109 @@ public static class BridgeBitstreamStore
             string baseDir = Path.GetFullPath(dir);
             string candidate = Path.GetFullPath(Path.Combine(baseDir, defaultBridgeFileName));
             StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            string prefix = Path.TrimEndingDirectorySeparator(baseDir) + Path.DirectorySeparatorChar;
+            string prefix = Path.EndsInDirectorySeparator(baseDir) ? baseDir : baseDir + Path.DirectorySeparatorChar;
             if (!candidate.StartsWith(prefix, cmp))
             {
                 return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_bridge_path",
                     $"Bridge filename '{defaultBridgeFileName}' resolves outside configured bridge directory."));
             }
-            if ((File.Exists(candidate) && (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0) ||
-                (Directory.Exists(baseDir) && (new DirectoryInfo(baseDir).Attributes & FileAttributes.ReparsePoint) != 0))
+            if (HasReparsePointInPath(baseDir, candidate))
             {
                 return CommandResult<ParsedImage>.Fail(CommandError.Authorization("symlink_not_allowed",
-                    $"Bridge path '{candidate}' or base directory is a symbolic link or junction."));
+                    $"Bridge path '{candidate}' or an ancestor directory is a symbolic link or junction."));
             }
             resolvedPath = candidate;
         }
 
-        if (GitBitstreamSource.IsGitRefPath(resolvedPath))
+        if (!GitBitstreamSource.IsGitRefPath(resolvedPath) && HasReparsePointInPath(null, resolvedPath))
         {
-            return ImageFormatRegistry.ParseFile(
-                    resolvedPath,
-                    gitWorkingDirectory: gitWorkingDirectory,
-                    restrictGitRootToWorkingDir: restrictGitRootToWorkingDir)
-                .Ensure(
-                    img => string.IsNullOrWhiteSpace(expectedSha256)
-                           || string.Equals(img.PayloadSha256, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase),
-                    img => CommandError.Validation("bridge_hash_mismatch",
-                        $"Bridge '{resolvedPath}' SHA-256 {img.PayloadSha256} did not match expected {expectedSha256}."));
+            return CommandResult<ParsedImage>.Fail(CommandError.Authorization("symlink_not_allowed",
+                $"Bridge path '{resolvedPath}' or an ancestor directory is a symbolic link or junction."));
         }
 
-        return ImageFormatRegistry.ReadBoundedFile(
+        if (GitBitstreamSource.IsGitRefPath(resolvedPath))
+        {
+            return VerifyExpectedSha256(
+                ImageFormatRegistry.ParseFile(
+                    resolvedPath,
+                    gitWorkingDirectory: gitWorkingDirectory,
+                    restrictGitRootToWorkingDir: restrictGitRootToWorkingDir),
                 resolvedPath,
-                ImageFormatRegistry.DefaultMaxDecompressedBytes,
-                "missing_bridge_spec",
-                "bridge_not_found",
-                "bridge_too_large",
-                "bridge_read_failed")
-            .Bind(fileBytes => ImageFormatRegistry.ParseBytes(fileBytes, Path.GetFileName(resolvedPath)))
-            .Ensure(
-                img => string.IsNullOrWhiteSpace(expectedSha256)
-                       || string.Equals(img.PayloadSha256, expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase),
-                img => CommandError.Validation("bridge_hash_mismatch",
-                    $"Bridge '{resolvedPath}' SHA-256 {img.PayloadSha256} did not match expected {expectedSha256}."));
+                expectedSha256);
+        }
+
+        return VerifyExpectedSha256(
+            ImageFormatRegistry.ReadBoundedFile(
+                    resolvedPath,
+                    ImageFormatRegistry.DefaultMaxDecompressedBytes,
+                    "missing_bridge_spec",
+                    "bridge_not_found",
+                    "bridge_too_large",
+                    "bridge_read_failed")
+                .Bind(fileBytes => ImageFormatRegistry.ParseBytes(fileBytes, Path.GetFileName(resolvedPath))),
+            resolvedPath,
+            expectedSha256);
+    }
+
+    private static bool HasReparsePointInPath(string? stopAtRoot, string candidate)
+    {
+        try
+        {
+            string? cur = Path.GetFullPath(candidate);
+            string? normStop = string.IsNullOrEmpty(stopAtRoot) ? null : Path.TrimEndingDirectorySeparator(Path.GetFullPath(stopAtRoot));
+            StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            while (!string.IsNullOrEmpty(cur))
+            {
+                try
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0)
+                        return true;
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                }
+
+                if (normStop is not null && string.Equals(Path.TrimEndingDirectorySeparator(cur), normStop, cmp))
+                    break;
+                cur = Path.GetDirectoryName(cur);
+            }
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return true;
+        }
+    }
+
+    private static CommandResult<ParsedImage> VerifyExpectedSha256(
+        CommandResult<ParsedImage> result,
+        string resolvedPath,
+        string? expectedSha256)
+    {
+        if (result.IsFailure || string.IsNullOrWhiteSpace(expectedSha256))
+            return result;
+
+        string trimmed = expectedSha256.Trim();
+        byte[] expectedBytes;
+        try
+        {
+            expectedBytes = Convert.FromHexString(trimmed);
+        }
+        catch (FormatException)
+        {
+            return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_expected_sha256",
+                $"Expected SHA-256 '{trimmed}' is not valid hexadecimal."));
+        }
+        if (expectedBytes.Length != 32)
+        {
+            return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_expected_sha256",
+                $"Expected SHA-256 must be 64 hex characters (32 bytes); got {expectedBytes.Length} bytes."));
+        }
+
+        byte[] actualBytes = Convert.FromHexString(result.Value!.PayloadSha256);
+        return CryptographicOperations.FixedTimeEquals(actualBytes, expectedBytes)
+            ? result
+            : CommandResult<ParsedImage>.Fail(CommandError.Validation("bridge_hash_mismatch",
+                $"Bridge '{resolvedPath}' SHA-256 {result.Value.PayloadSha256} did not match expected {trimmed}."));
     }
 }

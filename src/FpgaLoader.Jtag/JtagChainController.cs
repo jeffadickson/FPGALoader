@@ -209,15 +209,18 @@ public sealed class JtagChainSelection
 
         for (int i = 0; i < devices.Length; i++)
         {
-            if (taps[i].IdCode != devices[i].IdCode)
+            bool mismatch = devices[i].IdCode == 0
+                ? taps[i].IdCode is not (null or 0u)
+                : taps[i].IdCode != devices[i].IdCode;
+            if (mismatch)
             {
                 return CommandResult<Unit>.Fail(CommandError.Validation("chain_idcode_mismatch",
                     $"TAP[{i}] expected IDCODE 0x{devices[i].IdCode:X8} but hardware returned 0x{taps[i].IdCode ?? 0:X8}."));
             }
         }
 
-        // Probe IR layout with 64-bit marker + 512 trailing 1s.
-        const int probeBits = 64 + 512;
+        // Probe IR layout with 64-bit marker + trailing 1s covering declared TotalIrBits.
+        int probeBits = 64 + Math.Max(512, TotalIrBits);
         byte[] probeTx = new byte[(probeBits + 7) / 8];
         Array.Fill(probeTx, (byte)0xFF);
         BinaryPrimitives.WriteUInt64LittleEndian(probeTx.AsSpan(0, 8), IrMarker);
@@ -304,10 +307,21 @@ public static class JtagChainController
             uint id = ReadU32(raw, bit);
             if (id == 0xFFFF_FFFFu)
                 break; // Reached TDI pull-up trailer
-            if (id == 0x0000_0000u)
-                break;
             taps.Add(new DiscoveredTap(taps.Count, id, IsBypass: false));
             bit += 32;
+        }
+
+        // If all discovered slots look like BYPASS (bit==0) without ever shifting the all-ones TDI trailer through,
+        // the TDO line is stuck low / disconnected rather than a genuine maxTaps BYPASS chain.
+        if (taps.Count == maxTaps && taps.All(t => t.IsBypass))
+        {
+            bool sawOneTrailer = false;
+            for (int b = bit; b < probeBits; b++)
+            {
+                if (GetBit(raw, b)) { sawOneTrailer = true; break; }
+            }
+            if (!sawOneTrailer)
+                taps.Clear();
         }
 
         return CommandResult<IReadOnlyList<DiscoveredTap>>.Ok(taps);

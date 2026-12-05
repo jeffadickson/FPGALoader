@@ -1,7 +1,7 @@
 # 5-Specialist Code Review Iterations & Resolution Evidence
 
 **Repository:** `j:\dev\FPGALoader` (`.NET 11` / `C# 15`, `TreatWarningsAsErrors = true`)  
-**Review Panel:** Five independent specialist subagents reviewing the codebase across **3 complete rounds**:
+**Review Panel:** Five independent specialist subagents reviewing the codebase across **8 complete rounds** (Rounds 1–3 initial pass + **Rounds 4–8 extended hardening & final sign-off**):
 1. **Reviewer 1** — Embedded FPGA & Hardware Protocol Specialist
 2. **Reviewer 2** — SIMD & .NET 11 / C# 15 Performance Architect
 3. **Reviewer 3** — Async, Multitasking & Concurrency Reviewer
@@ -76,6 +76,59 @@ All five reviewers independently verified Round 2 changes against disk and signe
 | Reviewer 4 (`2c9023dd`) | RailwayForge, Safety & Security | **CLEAR / SIGNED OFF** |
 | Reviewer 5 (`303b5433`) | CLI, TUI, MCP & Testing | **CLEAR / SIGNED OFF** (1 non-blocking empty-filter `PadTruncate` applied in `FpgaTuiRenderer.cs`) |
 
-**Verification Command Results After Final Review Edits:**
+**Verification Command Results After Round 3 Review Edits:**
 - `dotnet build FPGALoader.slnx -c Release --no-restore`: **0 Warning(s), 0 Error(s)**
 - `dotnet test FPGALoader.slnx -c Release --no-build`: **47/47 `FpgaLoader.Core.Tests` + 18/18 `FpgaLoader.Host.Tests` = 65/65 Passed**
+
+---
+
+## Round 4 Summary & Implemented Fixes (Extended Audit Pass 1)
+
+- **Contracts, JSON & Catalog (`CommandResult.cs`, `CommandRegistry.cs`, `HardwareCatalog.cs`):** Added `CommandResultJsonConverterFactory` preserving `0`/`false` value-type payloads and omitting `Unit` on success, guarded `typeof(T) != typeof(CommandError)`, required `RecoveryReport` for `OutcomeUnknown`, added null/whitespace/cancellation guards on `CommandRegistry`, cached sorted catalog arrays and USB VID:PID `FrozenDictionary`, made `MatchPartByIdCode` deterministic by mask popcount + ordinal tie-breaker, prepended overlay `FlashQuirks`, and tightened DTO/enum/duplicate/overflow validation.
+- **Native USB / libftdi / Network Transports (`LibUsbNative.cs`, `CableDrivers.cs`, `LibFtdiMpsseTransport.cs`, `NetworkTransports.cs`):** Added `NativeLibResolver` (`SetDllImportResolver` for Linux/macOS SONAMEs), NativeAOT UTF-16/UTF-32 `HidApiNative.Open` (`CallConvCdecl`), full-write loop & pooled reads, finalizers + atomic dispose guards; corrected CH347 opcodes (`0xD1`–`0xD4`) & `ReadExactUsbAsync`, DirtyJTAG `SigTdo`/`SigTms`/`CmdClk | 0x80`/64B reads, and `UsbDfuTransport` DFU 1.1 state polling; consolidated `LibFtdiMpsseTransport` exports with `stackalloc byte[4]` and purge/latency/bitmode checks; added fragmented XVC banner read loop and `RemoteBitbangTransport` host/port/timeout validation.
+- **Devices & CLI/MCP Parity (`VendorDevices.cs`, `ProgrammerService.cs`, `ModernCli.cs`, `CompatArgTranslator.cs`, `McpServerHost.cs`, `Program.cs`):** Validated `attachedSpiProvider` before SRAM load in `XilinxDevice.OpenSpiBridgeAsync`, added `VerifyChainAsync` + IDCODE check on `GowinDevice`, returned `UnknownOutcome` on `ResetAsync` failures, routed `xilinx-6` to `GenericFpgaDevice`, wired `0x` hex parsing, mutually exclusive Compat flag rejections, `--file-type` precedence over `.svf`, `-v` -> LogForge Debug, `Ctrl+C` -> exit `130`, `CatalogListRequest.Kind` / `SkipReset` / `InvertReadEdge` / `Pins` / `TargetFlash` validation, and USB DFU `WriteFlashAsync` wiring.
+- **Verification (`Round4RegressionTests.cs`, `Round4HostRegressionTests.cs`):** `dotnet build` **0 Warning(s), 0 Error(s)**; **91/91 Passed** (`59` Core + `21` Host + `11` Property).
+
+---
+
+## Round 5 Summary & Implemented Fixes (Extended Audit Pass 2)
+
+- **Flash, Memory & Pool Safety (`SpiFlashEngine.cs`, `SimulatedTransports.cs`, `SfdpParser.cs`, `BpiFlashEngine.cs`, `BridgeBitstreamStore.cs`, `AdapterSessionPool.cs`, `AuthorizationPolicy.cs`):** Added time-budgeted backoff in `WaitReadyAsync` + `UnknownOutcome` on cancellation, 4-byte erase opcodes (`0x20->0x21`, `0x52->0x5C`, `0xD8->0xDC`), SST26 `ULBPR` skipping 1-byte `WRSR`; fixed `SfdpParser` (`dw2 >= 7`), `BpiFlashEngine` (`regionCount > 0`), `BridgeBitstreamStore` ancestor reparse-point & `FixedTimeEquals` checks, `AdapterSessionPool` per-entry lock against `Dispose`, and constant-time OTP token comparison.
+- **Formats & JTAG/SVF Fidelity (`ParsedImage.cs`, `IntelHexParser.cs`, `GowinFsParser.cs`, `AlteraPofParser.cs`, `XilinxBitParser.cs`, `BsdlParser.cs`, `GitBitstreamSource.cs`, `ImageFormatRegistry.cs`, `JtagBatchBuilder.cs`, `SvfParser.cs`, `SvfExecutor.cs`, `JtagChainController.cs`):** Added overflow-safe `TryToContiguousBytes()` with `0xFF` gap fill, span-based `IntelHexParser` & `GowinFsParser`, stripped `GIT_*` env vars & checked `.git` pointers / `ls-tree` `120000` symlinks in `GitBitstreamSource`, fixed `JtagBatchBuilder` shift transition order, implemented SVF `MinTimeSeconds` + sticky IR/DR `MASK` + header/trailer TDO+MASK checks, and dynamic `probeBits` / stuck-low TDO detection in `JtagChainController`.
+- **TUI Threading & Property Tests (`FpgaTui*`, `Round5RegressionTests.cs`, `Round5HostRegressionTests.cs`, `HedgehogFormatAndMemoryTests.cs`, `SimdAndProtocolPropertyTests.cs`, `MutationKillingTests.cs`):** Synchronized TUI log properties under `logLock` + `disposed` guard, added `Alt` hotkey guard + `PageUp`/`PageDown`/`Home`/`End`, surfaced missing/invalid overlay errors, and strengthened property/mutation assertions.
+- **Verification:** `dotnet build` **0 Warning(s), 0 Error(s)**; **100/100 Passed** (`63` Core + `23` Host + `14` Property).
+
+---
+
+## Round 6 Summary & Implemented Fixes (Deep Hardening Pass 3)
+
+- **SIMD & Zero-Copy Hot Paths (`BitstreamSimd.cs`, `ParsedImage.cs`, `FtdiMpsseUsbTransport.cs`, `VendorDevices.cs`, `SpiFlashEngine.cs`, `TracingJtagTransport.cs`):** Vectorized `TryPackAsciiBits(ReadOnlySpan<byte>, ...)` via `Vector256`/`Vector128` + `ExtractMostSignificantBits()` + `BitReverseTable`; replaced full-buffer `0xFF` fill with gap-only fill; used `CollectionsMarshal.AsSpan` in `FtdiMpsseUsbTransport`/`SpiTransport`; eliminated redundant `.ToArray()` copies in `GowinDevice`/`XilinxDevice.LoadSramAsync`; switched `StreamReadToChannelAsync` & `DumpFlashAsync` to pooled `(byte[] Buffer, int Length)` tuples with `finally` return/drain; replaced anonymous JSONL trace objects with typed `private sealed record` DTOs.
+- **Transports, SVF & SPI Recovery (`CableDrivers.cs`, `SvfExecutor.cs`, `SpiFlashEngine.cs`, `ProgrammerService.cs`):** Enforced CH347 `MaxShiftBytesPerPacket = 507` + short-read failure; failed `CmsisDap` on short TDO packets; enforced DFU 65535-block cap, `bwPollTimeout`, `DfuAltSetting ?? boardDefault`, `--dfu` rejection on non-write commands and incompatible flags; routed `SvfExecutor` TDO mismatch & mid-script cancel through `FailSvfAtOp` (`OutcomeUnknown`); tracked `protectionMutated` + `sectorDispatched` on `SpiFlashEngine.EraseAsync`; enabled `DefaultBridgeName` resolution via `FPGALOADER_SOJ_DIR`/`OPENFPGALOADER_SOJ_DIR` in `OpenSpiFromSessionAsync`.
+- **Confinement, CLI/MCP/TUI Parity & Signal Cleanup (`GitBitstreamSource.cs`, `ProgrammerService.cs`, `Models.cs`, `Program.cs` x2, `ModernCli.cs`, `CompatArgTranslator.cs`, `McpServerHost.cs`, `FpgaTui*`):** Fixed `IsSameOrSubPath` drive-root handling, confined `.git/commondir` & `objects/info/alternates`, fixed dangling-symlink detection via `File.GetAttributes`, verified trusted overlays, rejected unknown `plan.compile` operations, added `git:` & `--expected-sha256` to `svf.run` & `plan.compile`, rejected non-object JSON roots in `RunJsonBatchAsync`, unsubscribed `Console.CancelKeyPress`, added `TuiRenderSnapshot` atomic state locking + `IsBusy` + bounded shutdown task drain, and added `Round6RegressionTests` + `Round6HostRegressionTests`.
+- **Verification:** `dotnet build` **0 Warning(s), 0 Error(s)**; **111/111 Passed** (`70` Core + `27` Host + `14` Property).
+
+---
+
+## Round 7 Summary & Implemented Fixes (Boundary, Stress & Hardening Pass 4)
+
+- **Protocols & Transports (`JtagChainController.cs`, `FtdiMpsseUsbTransport.cs`, `LibUsbNative.cs`, `LibFtdiMpsseTransport.cs`, `NetworkTransports.cs`):** Fixed `VerifyChainAsync` for pure-BYPASS neighbor TAPs (`IdCode == 0` matching `null or 0u`); validated `rxLen >= 0` & chunked `> 64 KiB` SPI transfers in `FtdiMpsseSpiTransport`; added `GC.KeepAlive(this)` across native `LibUsbEndpointIo` / `LibFtdiMpsseTransport` P/Invokes and migrated `LibFtdiMpsseTransport` exports to NativeAOT-clean `delegate* unmanaged[Cdecl]` + `stackalloc`/`ArrayPool` UTF-8 serial encoding; poisoned `XvcClientTransport` / `RemoteBitbangTransport` sockets on mid-operation timeout, EOF, or cancellation.
+- **Parsers, Confinement & Recovery (`ImageFormatRegistry.cs`, `GowinFsParser.cs`, `SvfParser.cs`, `GitBitstreamSource.cs`, `BridgeBitstreamStore.cs`, `HardwareCatalog.cs`, `SpiFlashEngine.cs`, `CommandResult.cs`, `ProgrammerService.cs`):** Added synchronous zero-copy `ParseOwnedBuffer`; pre-sized `GowinFsParser`; rejected `FREQUENCY NaN HZ;`, duplicate SVF scan keywords, and removed `Regex` / unused `SMASK` allocations in `SvfParser`; checked reparse/device flags on `.git/objects`/`info`/`commondir`/`alternates` and avoided `fs.Length` in `TryReadBoundedSmallText`; hardened `BridgeBitstreamStore.HasReparsePointInPath` for dangling symlinks & local explicit bridges; bounded `FlashQuirk` sizes & `PlanWrite` arithmetic overflows; enforced `JsonTokenType.True/False` on `CommandResult.IsSuccess`; unified DFU pool key (`"dfu"`), allowed `"device.inspect"` in `plan.compile`, rejected non-zero DFU `BaseAddress`, and wrapped multi-segment `i > 0` cancellation as `OutcomeUnknown`.
+- **CLI, Compat, MCP & TUI (`ModernCli.cs`, `CompatArgTranslator.cs`, `McpServerHost.cs`, `FpgaTui*`):** Traversed all ancestors outside CWD in `HasReparsePointInLogPath`, forwarded USB/`libftdi` options to `tuiCmd`, exited `2` on redirected TUI stdin; fixed Compat `--with-flash` on `--detect` and rejected extra positional args / conflicting `--dump-flash` flags; exposed `indexChain` on MCP `doctor_adapter`/`plan_operation` + `UseDfu` forwarding; synchronized remaining TUI log/catalog state into `TuiRenderSnapshot`, awaited `pendingKeyTask` before state disposal, bounded `LogScrollOffset` & `End`, ignored `Alt+` in text entry, cleared stale `LastError`, and tail-scrolled narrow `20x12` input prompts.
+
+---
+
+## Round 8 Final Sign-Off
+
+All five specialists reviewed all Round 7 edits directly against disk and issued unanimous **SIGNED OFF** verdicts (plus a final `checked(...)` sector-count arithmetic guard in `SpiFlashEngine.PlanWrite`):
+
+| Reviewer | Domain | Round 8 Result |
+|---|---|---|
+| Reviewer 1 (`35985f7f`) | Embedded FPGA & Hardware Protocols | **SIGNED OFF** |
+| Reviewer 2 (`d8dc4a2c`) | SIMD, P/Invoke & .NET 11 Performance | **SIGNED OFF** |
+| Reviewer 3 (`2f0f8768`) | Async, Multitasking & Concurrency | **SIGNED OFF** |
+| Reviewer 4 (`2c9023dd`) | RailwayForge, Safety & Security | **SIGNED OFF** |
+| Reviewer 5 (`303b5433`) | CLI, TUI, MCP & Testing | **SIGNED OFF** |
+
+**Final Verification Command Results (Post-Round 8 Edits):**
+- `dotnet build FPGALoader.slnx -c Release --no-restore`: **0 Warning(s), 0 Error(s)**
+- `dotnet test FPGALoader.slnx -c Release --no-build`: **76/76 `FpgaLoader.Core.Tests` + 31/31 `FpgaLoader.Host.Tests` + 14/14 `FpgaLoader.PropertyTests` = 121/121 Passed**

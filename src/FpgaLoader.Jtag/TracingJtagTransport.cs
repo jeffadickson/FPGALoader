@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Transports;
@@ -11,6 +12,55 @@ namespace FpgaLoader.Jtag;
 /// </summary>
 public sealed class TracingJtagTransport : IBatchedJtagTransport
 {
+    private sealed record SessionHeader(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("version")] int Version,
+        [property: JsonPropertyName("target")] string Target,
+        [property: JsonPropertyName("adapter")] string Adapter,
+        [property: JsonPropertyName("transport")] string Transport,
+        [property: JsonPropertyName("bitOrder")] string BitOrder);
+
+    private sealed record ClockBegin(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("seq")] long Seq,
+        [property: JsonPropertyName("op")] string Op,
+        [property: JsonPropertyName("requestedHz")] uint RequestedHz);
+
+    private sealed record ClockComplete(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("seq")] long Seq,
+        [property: JsonPropertyName("ok")] bool Ok,
+        [property: JsonPropertyName("actualHz")] uint? ActualHz,
+        [property: JsonPropertyName("error")] string? Error);
+
+    private sealed record ResetBegin(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("seq")] long Seq,
+        [property: JsonPropertyName("op")] string Op);
+
+    private sealed record ResetComplete(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("seq")] long Seq,
+        [property: JsonPropertyName("ok")] bool Ok,
+        [property: JsonPropertyName("error")] string? Error);
+
+    private sealed record BatchBegin(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("seq")] long Seq,
+        [property: JsonPropertyName("op")] string Op,
+        [property: JsonPropertyName("opCount")] int OpCount,
+        [property: JsonPropertyName("totalShiftBits")] int TotalShiftBits,
+        [property: JsonPropertyName("tdiBytes")] int TdiBytes,
+        [property: JsonPropertyName("tdiSha256")] string TdiSha256);
+
+    private sealed record BatchComplete(
+        [property: JsonPropertyName("event")] string Event,
+        [property: JsonPropertyName("seq")] long Seq,
+        [property: JsonPropertyName("ok")] bool Ok,
+        [property: JsonPropertyName("tdoBytes")] int TdoBytes,
+        [property: JsonPropertyName("tdoSha256")] string? TdoSha256,
+        [property: JsonPropertyName("error")] string? Error);
+
     private readonly IBatchedJtagTransport inner;
     private readonly TextWriter writer;
     private readonly bool ownsWriter;
@@ -24,15 +74,13 @@ public sealed class TracingJtagTransport : IBatchedJtagTransport
         this.writer = writer ?? throw new ArgumentNullException(nameof(writer));
         this.ownsWriter = ownsWriter;
 
-        WriteLineAndFlush(JsonSerializer.Serialize(new
-        {
-            @event = "session",
-            version = 1,
+        WriteLineAndFlush(JsonSerializer.Serialize(new SessionHeader(
+            "session",
+            1,
             target,
-            adapter = inner.Capabilities.AdapterName,
-            transport = inner.Capabilities.TransportKind,
-            bitOrder = "lsb-first"
-        }));
+            inner.Capabilities.AdapterName,
+            inner.Capabilities.TransportKind,
+            "lsb-first")));
     }
 
     private void WriteLineAndFlush(string line, bool flush = true)
@@ -55,16 +103,14 @@ public sealed class TracingJtagTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
         long seq = Interlocked.Increment(ref sequence);
-        WriteLineAndFlush(JsonSerializer.Serialize(new { @event = "begin", seq, op = "set_clock", requestedHz }), flush: false);
+        WriteLineAndFlush(JsonSerializer.Serialize(new ClockBegin("begin", seq, "set_clock", requestedHz)), flush: false);
         var result = await inner.SetClockHzAsync(requestedHz, cancellationToken).ConfigureAwait(false);
-        WriteLineAndFlush(JsonSerializer.Serialize(new
-        {
-            @event = "complete",
+        WriteLineAndFlush(JsonSerializer.Serialize(new ClockComplete(
+            "complete",
             seq,
-            ok = result.IsSuccess,
-            actualHz = result.IsSuccess ? result.Value : (uint?)null,
-            error = result.Error?.Message
-        }));
+            result.IsSuccess,
+            result.IsSuccess ? result.Value : null,
+            result.Error?.Message)));
         return result;
     }
 
@@ -72,9 +118,9 @@ public sealed class TracingJtagTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<Unit>> ResetToIdleAsync(CancellationToken cancellationToken)
     {
         long seq = Interlocked.Increment(ref sequence);
-        WriteLineAndFlush(JsonSerializer.Serialize(new { @event = "begin", seq, op = "reset_to_idle" }), flush: false);
+        WriteLineAndFlush(JsonSerializer.Serialize(new ResetBegin("begin", seq, "reset_to_idle")), flush: false);
         var result = await inner.ResetToIdleAsync(cancellationToken).ConfigureAwait(false);
-        WriteLineAndFlush(JsonSerializer.Serialize(new { @event = "complete", seq, ok = result.IsSuccess, error = result.Error?.Message }));
+        WriteLineAndFlush(JsonSerializer.Serialize(new ResetComplete("complete", seq, result.IsSuccess, result.Error?.Message)));
         return result;
     }
 
@@ -82,34 +128,35 @@ public sealed class TracingJtagTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
         long seq = Interlocked.Increment(ref sequence);
-        int totalShiftBits = batch.Ops.Where(o => o.Kind == JtagOpKind.ShiftBits).Sum(o => o.BitCount);
+        int totalShiftBits = 0;
+        foreach (var op in batch.Ops)
+        {
+            if (op.Kind == JtagOpKind.ShiftBits)
+                totalShiftBits += op.BitCount;
+        }
         string tdiHash = Convert.ToHexStringLower(SHA256.HashData(batch.TdiAndTmsBuffer.Span));
 
-        WriteLineAndFlush(JsonSerializer.Serialize(new
-        {
-            @event = "begin",
+        WriteLineAndFlush(JsonSerializer.Serialize(new BatchBegin(
+            "begin",
             seq,
-            op = "batch",
-            opCount = batch.Ops.Count,
+            "batch",
+            batch.Ops.Count,
             totalShiftBits,
-            tdiBytes = batch.TdiAndTmsBuffer.Length,
-            tdiSha256 = tdiHash
-        }), flush: false);
+            batch.TdiAndTmsBuffer.Length,
+            tdiHash)), flush: false);
 
         var result = await inner.ExecuteBatchAsync(batch, cancellationToken).ConfigureAwait(false);
         string? tdoHash = result.IsSuccess && result.Value!.TdoBuffer.Length > 0
             ? Convert.ToHexStringLower(SHA256.HashData(result.Value.TdoBuffer))
             : null;
 
-        WriteLineAndFlush(JsonSerializer.Serialize(new
-        {
-            @event = "complete",
+        WriteLineAndFlush(JsonSerializer.Serialize(new BatchComplete(
+            "complete",
             seq,
-            ok = result.IsSuccess,
-            tdoBytes = result.IsSuccess ? result.Value!.TdoBuffer.Length : 0,
-            tdoSha256 = tdoHash,
-            error = result.Error?.Message
-        }));
+            result.IsSuccess,
+            result.IsSuccess ? result.Value!.TdoBuffer.Length : 0,
+            tdoHash,
+            result.Error?.Message)));
         return result;
     }
 

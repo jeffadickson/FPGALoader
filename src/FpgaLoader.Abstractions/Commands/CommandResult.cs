@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using RailwayForge;
 
@@ -8,12 +9,12 @@ namespace FpgaLoader.Abstractions.Commands;
 /// preserving deterministic JSON wire serialization (<see cref="Value"/> / <see cref="Error"/>).
 /// </summary>
 /// <typeparam name="T">Payload type on success.</typeparam>
+[JsonConverter(typeof(CommandResultJsonConverterFactory))]
 public sealed record CommandResult<T>
 {
     private readonly Result<T, CommandError> inner;
 
     /// <summary>Success payload when <see cref="IsSuccess"/> is true.</summary>
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public T? Value => inner.TryGetValue(out T? value) ? value : default;
 
     /// <summary>Failure details when <see cref="IsFailure"/> is true.</summary>
@@ -29,8 +30,12 @@ public sealed record CommandResult<T>
 
     private CommandResult(Result<T, CommandError> inner)
     {
+        if (typeof(T) == typeof(CommandError))
+            throw new InvalidOperationException("CommandResult<T> payload type cannot be CommandError.");
         if (inner.IsUninitialized)
             throw new ArgumentException("RailwayForge Result must be initialized.", nameof(inner));
+        if (inner.TryGetValue(out CommandError? err) && err is { OutcomeUnknown: true, Recovery: null })
+            throw new ArgumentException("OutcomeUnknown failures must include RecoveryReport metadata.", nameof(inner));
         this.inner = inner;
     }
 
@@ -50,12 +55,20 @@ public sealed record CommandResult<T>
     public static CommandResult<T> Ok(T value) => new(new Result<T, CommandError>(value));
 
     /// <summary>Constructs a failed result.</summary>
-    public static CommandResult<T> Fail(CommandError error) =>
-        new(new Result<T, CommandError>(error ?? throw new ArgumentNullException(nameof(error))));
+    public static CommandResult<T> Fail(CommandError error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return new(new Result<T, CommandError>(error));
+    }
 
     /// <summary>Constructs a failed result from code and message.</summary>
-    public static CommandResult<T> Fail(string code, string message, string? phase = null, bool outcomeUnknown = false) =>
-        new(new Result<T, CommandError>(new CommandError(code, message, phase, outcomeUnknown)));
+    public static CommandResult<T> Fail(
+        string code,
+        string message,
+        string? phase = null,
+        bool outcomeUnknown = false,
+        RecoveryReport? recovery = null) =>
+        new(new Result<T, CommandError>(new CommandError(code, message, phase, outcomeUnknown, recovery)));
 
     /// <summary>Transforms the success value without executing on failure.</summary>
     public CommandResult<TNext> Map<TNext>(Func<T, TNext> selector) =>
@@ -257,5 +270,110 @@ public static class CommandResultExtensions
         /// <summary>Recovers a fallback value from a failed <see cref="ValueTask{TResult}"/> result.</summary>
         public async ValueTask<T> RecoverAsync(Func<CommandError, T> fallback) =>
             (await task.ConfigureAwait(false)).Recover(fallback);
+    }
+}
+
+/// <summary>
+/// Custom JSON converter factory for <see cref="CommandResult{T}"/> that preserves zero/false value-type
+/// payloads on success while omitting <c>Value</c> for <see cref="Unit"/> results and failure payloads.
+/// </summary>
+public sealed class CommandResultJsonConverterFactory : JsonConverterFactory
+{
+    /// <inheritdoc />
+    public override bool CanConvert(Type typeToConvert) =>
+        typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(CommandResult<>);
+
+    /// <inheritdoc />
+    public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options)
+    {
+        Type payloadType = typeToConvert.GetGenericArguments()[0];
+        Type converterType = typeof(CommandResultJsonConverter<>).MakeGenericType(payloadType);
+        return (JsonConverter)Activator.CreateInstance(converterType)!;
+    }
+
+    private sealed class CommandResultJsonConverter<T> : JsonConverter<CommandResult<T>>
+    {
+        public override CommandResult<T>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+                return null;
+            if (reader.TokenType != JsonTokenType.StartObject)
+                throw new JsonException($"Expected JSON object for CommandResult<{typeof(T).Name}>.");
+
+            bool? isSuccess = null;
+            bool hasValue = false;
+            T? value = default;
+            CommandError? error = null;
+
+            while (reader.Read())
+            {
+                if (reader.TokenType == JsonTokenType.EndObject)
+                    break;
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                    throw new JsonException("Expected property name.");
+
+                string propName = reader.GetString()!;
+                reader.Read();
+
+                if (string.Equals(propName, nameof(CommandResult<T>.IsSuccess), StringComparison.OrdinalIgnoreCase))
+                {
+                    if (reader.TokenType is not (JsonTokenType.True or JsonTokenType.False))
+                        throw new JsonException($"Expected boolean for '{nameof(CommandResult<T>.IsSuccess)}'.");
+                    isSuccess = reader.GetBoolean();
+                }
+                else if (string.Equals(propName, nameof(CommandResult<T>.Value), StringComparison.OrdinalIgnoreCase))
+                {
+                    hasValue = reader.TokenType != JsonTokenType.Null;
+                    value = JsonSerializer.Deserialize<T>(ref reader, options);
+                }
+                else if (string.Equals(propName, nameof(CommandResult<T>.Error), StringComparison.OrdinalIgnoreCase))
+                {
+                    error = JsonSerializer.Deserialize<CommandError>(ref reader, options);
+                }
+                else
+                {
+                    reader.Skip();
+                }
+            }
+
+            if (isSuccess == true)
+            {
+                if (typeof(T) == typeof(Unit))
+                    return CommandResult<T>.Ok((T)(object)Unit.Value);
+                if (hasValue || value is not null || default(T) is null)
+                    return CommandResult<T>.Ok(value!);
+                return CommandResult<T>.Ok(default!);
+            }
+
+            return CommandResult<T>.Fail(error ?? CommandError.Execution("deserialized_failure", "Command failed."));
+        }
+
+        public override void Write(Utf8JsonWriter writer, CommandResult<T> value, JsonSerializerOptions options)
+        {
+            writer.WriteStartObject();
+
+            if (value.IsSuccess)
+            {
+                if (typeof(T) != typeof(Unit) && value.Value is { } payload)
+                {
+                    string valueProp = options.PropertyNamingPolicy?.ConvertName(nameof(CommandResult<T>.Value))
+                        ?? nameof(CommandResult<T>.Value);
+                    writer.WritePropertyName(valueProp);
+                    JsonSerializer.Serialize(writer, payload, options);
+                }
+            }
+            else if (value.Error is { } err)
+            {
+                string errorProp = options.PropertyNamingPolicy?.ConvertName(nameof(CommandResult<T>.Error))
+                    ?? nameof(CommandResult<T>.Error);
+                writer.WritePropertyName(errorProp);
+                JsonSerializer.Serialize(writer, err, options);
+            }
+
+            string isSuccessProp = options.PropertyNamingPolicy?.ConvertName(nameof(CommandResult<T>.IsSuccess))
+                ?? nameof(CommandResult<T>.IsSuccess);
+            writer.WriteBoolean(isSuccessProp, value.IsSuccess);
+            writer.WriteEndObject();
+        }
     }
 }

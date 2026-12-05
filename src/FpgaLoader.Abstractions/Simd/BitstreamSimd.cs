@@ -86,7 +86,7 @@ public static class BitstreamSimd
             {
                 var v = Vector128.LoadUnsafe(ref srcRef, (nuint)i);
                 var lo = v & lowMask;
-                var hi = Vector128.ShiftRightLogical(v, 4) & lowMask;
+                var hi = Vector128.ShiftRightLogical(v, 4);
                 var rev = Vector128.Shuffle(HighNibbleFromLow128, lo) | Vector128.Shuffle(LowNibbleReverse128, hi);
                 rev.StoreUnsafe(ref dstRef, (nuint)i);
             }
@@ -109,42 +109,8 @@ public static class BitstreamSimd
     }
 
     /// <summary>Returns <see langword="true"/> if every byte in <paramref name="data"/> equals <c>0xFF</c> (erased NOR flash).</summary>
-    public static bool IsAllErased(ReadOnlySpan<byte> data)
-    {
-        int len = data.Length;
-        if (len == 0)
-            return true;
-
-        ref byte r = ref MemoryMarshal.GetReference(data);
-        int i = 0;
-
-        if (Vector256.IsHardwareAccelerated && len >= Vector256<byte>.Count)
-        {
-            int limit = len - Vector256<byte>.Count;
-            for (; i <= limit; i += Vector256<byte>.Count)
-            {
-                if (!Vector256.EqualsAll(Vector256.LoadUnsafe(ref r, (nuint)i), Vector256<byte>.AllBitsSet))
-                    return false;
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated && len - i >= Vector128<byte>.Count)
-        {
-            int limit = len - Vector128<byte>.Count;
-            for (; i <= limit; i += Vector128<byte>.Count)
-            {
-                if (!Vector128.EqualsAll(Vector128.LoadUnsafe(ref r, (nuint)i), Vector128<byte>.AllBitsSet))
-                    return false;
-            }
-        }
-
-        for (; i < len; i++)
-        {
-            if (Unsafe.Add(ref r, i) != 0xFF)
-                return false;
-        }
-        return true;
-    }
+    public static bool IsAllErased(ReadOnlySpan<byte> data) =>
+        !data.ContainsAnyExcept((byte)0xFF);
 
     /// <summary>
     /// Returns the index of the first differing byte between <paramref name="expected"/> and <paramref name="actual"/>,
@@ -152,46 +118,8 @@ public static class BitstreamSimd
     /// </summary>
     public static int IndexOfFirstMismatch(ReadOnlySpan<byte> expected, ReadOnlySpan<byte> actual)
     {
-        int minLen = Math.Min(expected.Length, actual.Length);
-        ref byte expRef = ref MemoryMarshal.GetReference(expected);
-        ref byte actRef = ref MemoryMarshal.GetReference(actual);
-        int i = 0;
-
-        if (Vector256.IsHardwareAccelerated && minLen >= Vector256<byte>.Count)
-        {
-            int limit = minLen - Vector256<byte>.Count;
-            for (; i <= limit; i += Vector256<byte>.Count)
-            {
-                var eq = Vector256.Equals(
-                    Vector256.LoadUnsafe(ref expRef, (nuint)i),
-                    Vector256.LoadUnsafe(ref actRef, (nuint)i));
-                uint eqMask = eq.ExtractMostSignificantBits();
-                if (eqMask != uint.MaxValue)
-                    return i + BitOperations.TrailingZeroCount(~eqMask);
-            }
-        }
-
-        if (Vector128.IsHardwareAccelerated && minLen - i >= Vector128<byte>.Count)
-        {
-            int limit = minLen - Vector128<byte>.Count;
-            for (; i <= limit; i += Vector128<byte>.Count)
-            {
-                var eq = Vector128.Equals(
-                    Vector128.LoadUnsafe(ref expRef, (nuint)i),
-                    Vector128.LoadUnsafe(ref actRef, (nuint)i));
-                uint eqMask = eq.ExtractMostSignificantBits();
-                if (eqMask != 0xFFFFu)
-                    return i + BitOperations.TrailingZeroCount((ushort)~eqMask);
-            }
-        }
-
-        for (; i < minLen; i++)
-        {
-            if (Unsafe.Add(ref expRef, i) != Unsafe.Add(ref actRef, i))
-                return i;
-        }
-
-        return expected.Length == actual.Length ? -1 : minLen;
+        int prefix = expected.CommonPrefixLength(actual);
+        return prefix == expected.Length && prefix == actual.Length ? -1 : prefix;
     }
 
     /// <summary>
@@ -264,6 +192,105 @@ public static class BitstreamSimd
         }
 
         firstMismatchByte = -1;
+        return true;
+    }
+
+    /// <summary>
+    /// Validates that <paramref name="asciiBits"/> ASCII bytes contain only <c>'0'</c>/<c>'1'</c> (with length multiple of 8)
+    /// and packs every 8 ASCII bytes MSB-first into <paramref name="output"/> without UTF-16 conversion.
+    /// </summary>
+    public static bool TryPackAsciiBits(
+        ReadOnlySpan<byte> asciiBits,
+        Span<byte> output,
+        out int invalidIndex)
+    {
+        if ((asciiBits.Length & 7) != 0)
+            throw new ArgumentException("ASCII bit string length must be a multiple of 8.", nameof(asciiBits));
+        int expectedBytes = asciiBits.Length >> 3;
+        if (output.Length < expectedBytes)
+            throw new ArgumentException("Output span is too small.", nameof(output));
+
+        invalidIndex = -1;
+        if (asciiBits.IsEmpty)
+            return true;
+
+        ref byte srcRef = ref MemoryMarshal.GetReference(asciiBits);
+        ref byte dstRef = ref MemoryMarshal.GetReference(output);
+        int pos = 0;
+        int bytePos = 0;
+
+        if (Vector128.IsHardwareAccelerated && asciiBits.Length >= 16)
+        {
+            var zeroByte128 = Vector128.Create((byte)'0');
+            var maskNotOne128 = Vector128.Create((byte)0xFE);
+
+            if (Vector256.IsHardwareAccelerated && asciiBits.Length >= 32)
+            {
+                var zeroByte256 = Vector256.Create((byte)'0');
+                var maskNotOne256 = Vector256.Create((byte)0xFE);
+                int limit32 = asciiBits.Length - 32;
+                for (; pos <= limit32; pos += 32, bytePos += 4)
+                {
+                    var chars = Vector256.LoadUnsafe(ref srcRef, (nuint)pos);
+                    var bits = chars ^ zeroByte256;
+                    if (!Vector256.EqualsAll(bits & maskNotOne256, Vector256<byte>.Zero))
+                    {
+                        for (int k = 0; k < 32; k++)
+                        {
+                            if (asciiBits[pos + k] is not ((byte)'0' or (byte)'1'))
+                            {
+                                invalidIndex = pos + k;
+                                return false;
+                            }
+                        }
+                    }
+
+                    uint mask = Vector256.ShiftLeft(bits, 7).ExtractMostSignificantBits();
+                    Unsafe.Add(ref dstRef, bytePos) = BitReverseTable[(byte)mask];
+                    Unsafe.Add(ref dstRef, bytePos + 1) = BitReverseTable[(byte)(mask >> 8)];
+                    Unsafe.Add(ref dstRef, bytePos + 2) = BitReverseTable[(byte)(mask >> 16)];
+                    Unsafe.Add(ref dstRef, bytePos + 3) = BitReverseTable[(byte)(mask >> 24)];
+                }
+            }
+
+            int limit16 = asciiBits.Length - 16;
+            for (; pos <= limit16; pos += 16, bytePos += 2)
+            {
+                var chars = Vector128.LoadUnsafe(ref srcRef, (nuint)pos);
+                var bits = chars ^ zeroByte128;
+                if (!Vector128.EqualsAll(bits & maskNotOne128, Vector128<byte>.Zero))
+                {
+                    for (int k = 0; k < 16; k++)
+                    {
+                        if (asciiBits[pos + k] is not ((byte)'0' or (byte)'1'))
+                        {
+                            invalidIndex = pos + k;
+                            return false;
+                        }
+                    }
+                }
+
+                uint mask = Vector128.ShiftLeft(bits, 7).ExtractMostSignificantBits();
+                Unsafe.Add(ref dstRef, bytePos) = BitReverseTable[(byte)mask];
+                Unsafe.Add(ref dstRef, bytePos + 1) = BitReverseTable[(byte)(mask >> 8)];
+            }
+        }
+
+        for (; pos < asciiBits.Length; pos += 8, bytePos++)
+        {
+            byte val = 0;
+            for (int b = 0; b < 8; b++)
+            {
+                byte ch = asciiBits[pos + b];
+                if (ch is not ((byte)'0' or (byte)'1'))
+                {
+                    invalidIndex = pos + b;
+                    return false;
+                }
+                val = (byte)((val << 1) | (ch - (byte)'0'));
+            }
+            Unsafe.Add(ref dstRef, bytePos) = val;
+        }
         return true;
     }
 

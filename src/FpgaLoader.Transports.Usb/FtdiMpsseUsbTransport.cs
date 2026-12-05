@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Transports;
@@ -58,7 +59,7 @@ public static class FtdiMpsseCodec
     /// <summary>Encodes a <see cref="JtagBatch"/> into a contiguous FTDI MPSSE command byte stream.</summary>
     public static (byte[] Commands, int ExpectedReadBytes) EncodeBatch(JtagBatch batch)
     {
-        var cmd = new List<byte>();
+        var cmd = new List<byte>(Math.Max(64, batch.TdiAndTmsBuffer.Length + batch.Ops.Count * 8));
         int expectedRx = 0;
         var buf = batch.TdiAndTmsBuffer.Span;
 
@@ -99,8 +100,7 @@ public static class FtdiMpsseCodec
                                 cmd.Add(op.CaptureTdo ? CmdBytesOutIn : CmdBytesOut);
                                 cmd.Add((byte)(lenMinus1 & 0xFF));
                                 cmd.Add((byte)(lenMinus1 >> 8));
-                                for (int i = 0; i < chunkBytes; i++)
-                                    cmd.Add(buf[op.TdiOffset + bytePos + i]);
+                                cmd.AddRange(buf.Slice(op.TdiOffset + bytePos, chunkBytes));
                                 if (op.CaptureTdo) expectedRx += chunkBytes;
                                 bytePos += chunkBytes;
                             }
@@ -174,13 +174,14 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
         IUsbEndpointIo usb,
         string adapterName = "ftdi-libusb",
         int channel = 1,
-        byte epIn = 0x81,
-        byte epOut = 0x02)
+        byte? epIn = null,
+        byte? epOut = null)
     {
         this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
-        wIndex = (ushort)Math.Clamp(channel, 1, 4);
-        this.epIn = epIn;
-        this.epOut = epOut;
+        int clampedCh = Math.Clamp(channel, 1, 4);
+        wIndex = (ushort)clampedCh;
+        this.epIn = epIn ?? (byte)(0x81 + (clampedCh - 1) * 2);
+        this.epOut = epOut ?? (byte)(0x02 + (clampedCh - 1) * 2);
         Capabilities = new AdapterCapabilities(
             AdapterName: adapterName,
             TransportKind: "libusb-mpsse",
@@ -247,10 +248,10 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
             if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
         }
 
-        byte[] rawRx = [];
+        List<byte>? collected = null;
         if (expectedRx > 0)
         {
-            var collected = new List<byte>(expectedRx);
+            collected = new List<byte>(expectedRx);
             int emptyPackets = 0;
             while (collected.Count < expectedRx)
             {
@@ -273,7 +274,6 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
                     emptyPackets = 0;
                 }
             }
-            rawRx = collected.Take(expectedRx).ToArray();
         }
 
         // Update tracked state to the last op's destination
@@ -288,7 +288,10 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
             };
         }
 
-        byte[] unpacked = UnpackTdo(batch, rawRx);
+        ReadOnlySpan<byte> rxSpan = collected is not null
+            ? CollectionsMarshal.AsSpan(collected)[..expectedRx]
+            : ReadOnlySpan<byte>.Empty;
+        byte[] unpacked = UnpackTdo(batch, rxSpan);
         return CommandResult<JtagBatchResult>.Ok(new JtagBatchResult(unpacked));
     }
 
@@ -383,23 +386,35 @@ public sealed class FtdiMpsseSpiTransport : ISpiTransport
     {
         if (mode != SpiTransferMode.Single)
             return CommandResult<byte[]>.Fail(CommandError.Validation("spi_mode_unsupported", "FTDI MPSSE SPI supports single-bit mode."));
+        if (rxLen < 0)
+            return CommandResult<byte[]>.Fail(CommandError.Validation("invalid_spi_read_length", $"SPI read length ({rxLen}) must be non-negative."));
 
-        var cmd = new List<byte> { 0x80, 0x00, 0x0B }; // Assert CS low
-        if (tx.Length > 0)
+        int estimatedCapacity = 16 + tx.Length + (tx.Length >> 16) * 3 + (rxLen >> 16) * 3;
+        var cmd = new List<byte>(estimatedCapacity) { 0x80, 0x00, 0x0B }; // Assert CS low
+
+        int txPos = 0;
+        while (txPos < tx.Length)
         {
-            ushort lenMinus1 = (ushort)(tx.Length - 1);
+            int chunk = Math.Min(65536, tx.Length - txPos);
+            ushort lenMinus1 = (ushort)(chunk - 1);
             cmd.Add(0x11); // Out bytes MSB-first -ve edge
             cmd.Add((byte)(lenMinus1 & 0xFF));
             cmd.Add((byte)(lenMinus1 >> 8));
-            cmd.AddRange(tx.Span);
+            cmd.AddRange(tx.Span.Slice(txPos, chunk));
+            txPos += chunk;
         }
-        if (rxLen > 0)
+
+        int rxRem = rxLen;
+        while (rxRem > 0)
         {
-            ushort lenMinus1 = (ushort)(rxLen - 1);
+            int chunk = Math.Min(65536, rxRem);
+            ushort lenMinus1 = (ushort)(chunk - 1);
             cmd.Add(0x20); // In bytes MSB-first +ve edge
             cmd.Add((byte)(lenMinus1 & 0xFF));
             cmd.Add((byte)(lenMinus1 >> 8));
+            rxRem -= chunk;
         }
+
         cmd.AddRange([0x80, 0x08, 0x0B]); // Deassert CS high
         if (rxLen > 0) cmd.Add(FtdiMpsseCodec.CmdSendImmediate);
 
@@ -432,7 +447,7 @@ public sealed class FtdiMpsseSpiTransport : ISpiTransport
                 emptyPackets = 0;
             }
         }
-        return CommandResult<byte[]>.Ok(collected.Take(rxLen).ToArray());
+        return CommandResult<byte[]>.Ok(CollectionsMarshal.AsSpan(collected)[..rxLen].ToArray());
     }
 
     /// <inheritdoc />

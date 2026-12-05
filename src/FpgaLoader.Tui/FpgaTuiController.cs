@@ -46,7 +46,7 @@ public static class FpgaTuiController
                 if (state.ActiveTab == TuiTab.Catalog)
                     state.SelectedCatalogIndex = Math.Max(0, state.SelectedCatalogIndex - 1);
                 else if (state.ActiveTab == TuiTab.Logs)
-                    state.LogScrollOffset++;
+                    state.LogScrollOffset = Math.Min(Math.Max(0, state.SnapshotLogs().Length - 1), state.LogScrollOffset + 1);
                 return true;
 
             case ConsoleKey.DownArrow:
@@ -56,7 +56,36 @@ public static class FpgaTuiController
                     state.LogScrollOffset = Math.Max(0, state.LogScrollOffset - 1);
                 return true;
 
+            case ConsoleKey.PageUp:
+                if (state.ActiveTab == TuiTab.Catalog)
+                    state.SelectedCatalogIndex = Math.Max(0, state.SelectedCatalogIndex - 10);
+                else if (state.ActiveTab == TuiTab.Logs)
+                    state.LogScrollOffset = Math.Min(Math.Max(0, state.SnapshotLogs().Length - 1), state.LogScrollOffset + 10);
+                return true;
+
+            case ConsoleKey.PageDown:
+                if (state.ActiveTab == TuiTab.Catalog)
+                    state.SelectedCatalogIndex += 10;
+                else if (state.ActiveTab == TuiTab.Logs)
+                    state.LogScrollOffset = Math.Max(0, state.LogScrollOffset - 10);
+                return true;
+
+            case ConsoleKey.Home:
+                if (state.ActiveTab == TuiTab.Catalog)
+                    state.SelectedCatalogIndex = 0;
+                else if (state.ActiveTab == TuiTab.Logs)
+                    state.LogScrollOffset = Math.Max(0, state.SnapshotLogs().Length - 1);
+                return true;
+
+            case ConsoleKey.End:
+                if (state.ActiveTab == TuiTab.Catalog)
+                    state.SelectedCatalogIndex = Math.Max(0, FpgaTuiRenderer.GetFilteredCatalogRows(state, catalog).Count - 1);
+                else if (state.ActiveTab == TuiTab.Logs)
+                    state.LogScrollOffset = 0;
+                return true;
+
             case ConsoleKey.Enter when state.ActiveTab == TuiTab.Catalog:
+                state.LastError = null;
                 ApplySelectedCatalogItem(state, catalog);
                 return true;
 
@@ -68,12 +97,16 @@ public static class FpgaTuiController
             case ConsoleKey.Spacebar when state.ActiveTab == TuiTab.Logs && state.LoggingEnabled:
             {
                 bool paused = state.ToggleLogPause();
+                state.LastError = null;
                 state.StatusBanner = paused
                     ? "Log stream PAUSED (incoming records buffered)."
                     : "Log stream RESUMED.";
                 return true;
             }
         }
+
+        if ((key.Modifiers & ConsoleModifiers.Alt) != 0)
+            return true;
 
         char ch = char.ToLowerInvariant(key.KeyChar);
         switch (ch)
@@ -83,6 +116,7 @@ public static class FpgaTuiController
 
             case 'm':
                 state.Simulate = !state.Simulate;
+                state.LastError = null;
                 state.StatusBanner = state.Simulate ? "Switched to SIMULATED target mode." : "Switched to LIVE HARDWARE mode.";
                 return true;
 
@@ -121,6 +155,7 @@ public static class FpgaTuiController
             case 'g':
             {
                 bool nowEnabled = state.SetLoggingEnabled(!state.LoggingEnabled);
+                state.LastError = null;
                 if (nowEnabled)
                 {
                     state.StatusBanner = $"LogForge live logging ENABLED (level={state.LogMinLevel}).";
@@ -151,16 +186,19 @@ public static class FpgaTuiController
 
             case 'v':
                 state.VerifyAfterWrite = !state.VerifyAfterWrite;
+                state.LastError = null;
                 state.StatusBanner = $"Flash verify = {state.VerifyAfterWrite}";
                 return true;
 
             case 'k':
                 state.BulkErase = !state.BulkErase;
+                state.LastError = null;
                 state.StatusBanner = $"Flash bulk-erase = {state.BulkErase}";
                 return true;
 
             case 'y':
                 state.DryRun = !state.DryRun;
+                state.LastError = null;
                 state.StatusBanner = $"Dry-run only = {state.DryRun}";
                 return true;
 
@@ -175,6 +213,7 @@ public static class FpgaTuiController
                 };
                 if (state.LoggingEnabled)
                     Log.SetMinimumLevel(state.LogMinLevel);
+                state.LastError = null;
                 state.StatusBanner = $"Log minimum level set to {state.LogMinLevel}.";
                 return true;
 
@@ -182,6 +221,7 @@ public static class FpgaTuiController
                 if (state.LoggingEnabled)
                 {
                     int count = Log.DumpBacktrace();
+                    state.LastError = null;
                     state.StatusBanner = $"Dumped {count} LogForge backtrace record(s).";
                 }
                 else
@@ -192,6 +232,7 @@ public static class FpgaTuiController
 
             case 'u' when state.ActiveTab == TuiTab.Logs:
                 state.ClearLogs();
+                state.LastError = null;
                 state.StatusBanner = "Cleared TUI log buffer.";
                 return true;
 
@@ -261,17 +302,20 @@ public static class FpgaTuiController
             {
                 state.CatalogFilter = state.InputBuffer.Trim();
                 state.SelectedCatalogIndex = 0;
+                state.LastError = null;
                 state.StatusBanner = $"Catalog filter: '{state.CatalogFilter}'";
             }
             else if (state.InputMode == TuiInputMode.FilterLogs)
             {
                 state.LogSearchFilter = state.InputBuffer.Trim();
                 state.LogScrollOffset = 0;
+                state.LastError = null;
                 state.StatusBanner = $"Log filter: '{state.LogSearchFilter}'";
             }
             else if (state.InputMode == TuiInputMode.EditImagePath)
             {
                 state.ImagePath = state.InputBuffer.Trim();
+                state.LastError = null;
                 state.StatusBanner = $"Image path set to '{state.ImagePath}'";
             }
             else if (state.InputMode == TuiInputMode.EditOffset)
@@ -296,7 +340,7 @@ public static class FpgaTuiController
             return true;
         }
 
-        if (!char.IsControl(key.KeyChar))
+        if ((key.Modifiers & ConsoleModifiers.Alt) == 0 && !char.IsControl(key.KeyChar))
         {
             state.InputBuffer += key.KeyChar;
             if (state.InputMode == TuiInputMode.FilterCatalog)
@@ -325,6 +369,7 @@ public static class FpgaTuiController
         {
             state.PendingAction = TuiPendingAction.None;
             state.InputMode = TuiInputMode.Normal;
+            state.LastError = null;
             state.StatusBanner = "Write operation cancelled.";
             return true;
         }

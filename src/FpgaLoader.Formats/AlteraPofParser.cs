@@ -29,14 +29,14 @@ public static class AlteraPofParser
         string? partHint = null;
         var dataPayload = new List<byte>();
 
-        for (uint p = 0; p < packetCount && pos < data.Length; p++)
+        for (uint p = 0; p < packetCount; p++)
         {
-            if (pos + 6 > data.Length)
+            if ((long)pos + 6 > data.Length)
                 return CommandResult<ParsedImage>.Fail(CommandError.Validation("truncated_pof_packet", $"Truncated POF packet {p} header."));
             ushort tag = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(pos, 2));
             uint len = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(pos + 2, 4));
             pos += 6;
-            if (pos + (long)len > data.Length)
+            if ((long)pos + len > data.Length)
                 return CommandResult<ParsedImage>.Fail(CommandError.Validation("truncated_pof_packet", $"Truncated POF packet {p} body."));
             ReadOnlySpan<byte> body = data.Slice(pos, (int)len);
             pos += (int)len;

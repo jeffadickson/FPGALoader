@@ -24,19 +24,41 @@ public static class McpServerHost
         string? defaultBoard = null,
         string? defaultCable = null,
         string? catalogOverlayPath = null,
-        string? defaultPart = null)
+        string? defaultPart = null,
+        uint? defaultFreqHz = null,
+        int? defaultIndexChain = null,
+        AdapterConnectionOptions? defaultConnection = null)
     {
         ArgumentNullException.ThrowIfNull(service);
 
+        bool effectiveSimulate = defaultSimulate || (defaultConnection?.Simulate ?? false);
+        string? effectiveOverlay = catalogOverlayPath ?? defaultConnection?.CatalogOverlayPath;
+
         AdapterConnectionOptions MakeConn(uint? freqHz = null, int? indexChain = null) =>
             new(
-                BoardId: defaultBoard,
-                CableId: defaultCable,
-                PartId: defaultPart,
-                FrequencyHz: freqHz,
-                IndexChain: indexChain,
-                Simulate: defaultSimulate,
-                CatalogOverlayPath: catalogOverlayPath);
+                BoardId: defaultBoard ?? defaultConnection?.BoardId,
+                CableId: defaultCable ?? defaultConnection?.CableId,
+                PartId: defaultPart ?? defaultConnection?.PartId,
+                FrequencyHz: freqHz ?? defaultFreqHz ?? defaultConnection?.FrequencyHz,
+                VendorId: defaultConnection?.VendorId,
+                ProductId: defaultConnection?.ProductId,
+                Serial: defaultConnection?.Serial,
+                InterfaceChannel: defaultConnection?.InterfaceChannel,
+                BusNumber: defaultConnection?.BusNumber,
+                DeviceAddress: defaultConnection?.DeviceAddress,
+                IndexChain: indexChain ?? defaultIndexChain ?? defaultConnection?.IndexChain,
+                MiscDevices: defaultConnection?.MiscDevices,
+                Pins: defaultConnection?.Pins,
+                InvertReadEdge: defaultConnection?.InvertReadEdge ?? false,
+                LegacyLibFtdiPath: defaultConnection?.LegacyLibFtdiPath,
+                RemoteIp: defaultConnection?.RemoteIp,
+                RemotePort: defaultConnection?.RemotePort,
+                UseXvc: defaultConnection?.UseXvc ?? false,
+                UseDfu: defaultConnection?.UseDfu ?? false,
+                DfuAltSetting: defaultConnection?.DfuAltSetting,
+                Simulate: effectiveSimulate,
+                TracePath: defaultConnection?.TracePath,
+                CatalogOverlayPath: effectiveOverlay);
 
         async Task<TResponse> DispatchAsync<TRequest, TResponse>(string commandId, TRequest request, CancellationToken ct)
         {
@@ -62,17 +84,18 @@ public static class McpServerHost
             McpServerTool.Create(
                 ([Description("Catalog section: all, boards, cables, or parts.")] string kind = "all",
                  CancellationToken ct = default) =>
-                    DispatchAsync<CatalogListRequest, CatalogListResponse>("catalog.list", new(kind, catalogOverlayPath), ct),
+                    DispatchAsync<CatalogListRequest, CatalogListResponse>("catalog.list", new(kind, effectiveOverlay), ct),
                 new() { Name = "list_catalog", Description = "List supported boards, cables, and FPGA parts from the hardware catalog." }),
 
             McpServerTool.Create(
                 (CancellationToken ct = default) =>
-                    DispatchAsync<UsbScanRequest, UsbDeviceInfo[]>("usb.scan", new(defaultSimulate, catalogOverlayPath), ct),
+                    DispatchAsync<UsbScanRequest, UsbDeviceInfo[]>("usb.scan", new(effectiveSimulate, effectiveOverlay), ct),
                 new() { Name = "scan_usb", Description = "Scan local USB buses for recognized FPGA programmer adapters." }),
 
             McpServerTool.Create(
-                (CancellationToken ct = default) =>
-                    DispatchAsync<AdapterConnectionOptions, DoctorReport>("doctor.check", MakeConn(), ct),
+                ([Description("Optional zero-based chain TAP index.")] int? indexChain = null,
+                 CancellationToken ct = default) =>
+                    DispatchAsync<AdapterConnectionOptions, DoctorReport>("doctor.check", MakeConn(indexChain: indexChain), ct),
                 new() { Name = "doctor_adapter", Description = "Check adapter health and read-only JTAG IDCODE chain." }),
 
             McpServerTool.Create(
@@ -83,18 +106,25 @@ public static class McpServerHost
                 new() { Name = "inspect_image", Description = "Parse and validate an FPGA bitstream/container offline without hardware." }),
 
             McpServerTool.Create(
-                ([Description("Operation name: sram.load, flash.write, flash.erase, svf.run, chain.detect.")] string operation,
+                ([Description("Operation name: sram.load, flash.write, flash.dump, flash.erase, flash.protect, device.reset, device.inspect, svf.run, chain.detect, doctor.check.")] string operation,
                  [Description("Optional image path or git:<rev>:<path> ref.")] string? imagePath = null,
+                 [Description("Optional explicit file type override (bit, fs, bin, mcs, svf, pof).")] string? fileType = null,
                  [Description("Optional flash byte offset.")] long flashOffset = 0,
+                 [Description("Perform full chip bulk erase instead of minimal sectors.")] bool bulkErase = false,
+                 [Description("Verify written flash contents via readback.")] bool verify = false,
+                 [Description("Program external SPI flash even on boards without embedded flash declaration.")] bool externalFlash = false,
+                 [Description("Optional expected 64-hex SHA-256 of payload.")] string? expectedSha256 = null,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<PlanCompileRequest, ProgrammingPlan>("plan.compile",
-                        new(operation, MakeConn(), imagePath, null, flashOffset), ct),
+                        new(operation, MakeConn(indexChain: indexChain), imagePath, fileType, flashOffset, bulkErase, verify, externalFlash, expectedSha256), ct),
                 new() { Name = "plan_operation", Description = "Compile and validate an immutable programming plan offline (dry-run)." }),
 
             McpServerTool.Create(
                 ([Description("Include attached SPI flash JEDEC/SFDP detection.")] bool includeFlash = false,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  CancellationToken ct = default) =>
-                    DispatchAsync<DetectRequest, DetectResponse>("chain.detect", new(MakeConn(), includeFlash), ct),
+                    DispatchAsync<DetectRequest, DetectResponse>("chain.detect", new(MakeConn(indexChain: indexChain), includeFlash), ct),
                 new() { Name = "detect_target", Description = "Detect JTAG TAP IDCODEs and optional attached SPI flash." }),
 
             McpServerTool.Create(
@@ -110,62 +140,81 @@ public static class McpServerHost
 
             McpServerTool.Create(
                 ([Description("Path or git:<rev>:<path> ref to flash image.")] string imagePath,
+                 [Description("Optional file type override.")] string? fileType = null,
                  [Description("Flash start offset in bytes.")] long offset = 0,
                  [Description("Verify written flash contents via readback.")] bool verify = true,
                  [Description("Perform full chip bulk erase instead of minimal sectors.")] bool bulkErase = false,
                  [Description("Unprotect flash blocks before erase/write.")] bool unprotectFirst = false,
+                 [Description("Program external SPI flash even if board marks none.")] bool externalFlash = false,
+                 [Description("Optional explicit bridge bitstream path or git:<rev>:<path> ref.")] string? bridgePath = null,
+                 [Description("Skip loading SRAM SPI bridge when writing flash.")] bool skipLoadBridge = false,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  [Description("Validate only without touching hardware.")] bool dryRun = false,
                  [Description("Optional expected 64-hex SHA-256 of payload.")] string? expectedSha256 = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<FlashWriteRequest, FlashWriteReceipt>("flash.write",
-                        new(MakeConn(), imagePath, null, offset, verify, bulkErase, unprotectFirst, DryRun: dryRun, ExpectedSha256: expectedSha256), ct),
+                        new(MakeConn(indexChain: indexChain), imagePath, fileType, offset, verify, bulkErase, unprotectFirst, externalFlash, "primary", bridgePath, skipLoadBridge, dryRun, expectedSha256), ct),
                 new() { Name = "write_flash", Description = "Erase, program, and verify persistent SPI flash (requires --enable-flash)." }),
 
             McpServerTool.Create(
                 ([Description("Local output file path inside workspace for dumped flash bytes.")] string outputPath,
                  [Description("Flash start offset in bytes.")] long offset = 0,
                  [Description("Number of bytes to read.")] int length = 65536,
+                 [Description("Target external flash.")] bool externalFlash = false,
+                 [Description("Optional explicit bridge bitstream path or git:<rev>:<path> ref.")] string? bridgePath = null,
                  [Description("Skip loading SRAM SPI bridge when reading direct flash.")] bool skipLoadBridge = false,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<FlashDumpRequest, FlashDumpReceipt>("flash.dump",
-                        new(MakeConn(), outputPath, offset, length, SkipLoadBridge: skipLoadBridge), ct),
+                        new(MakeConn(indexChain: indexChain), outputPath, offset, length, externalFlash, bridgePath, skipLoadBridge), ct),
                 new() { Name = "dump_flash", Description = "Read back SPI flash contents to a local file." }),
 
             McpServerTool.Create(
                 ([Description("Flash start offset in bytes.")] long offset = 0,
                  [Description("Number of bytes to erase.")] long length = 4096,
                  [Description("Bulk erase entire flash chip.")] bool bulkErase = false,
+                 [Description("Unprotect flash blocks before erase.")] bool unprotectFirst = false,
+                 [Description("Optional explicit bridge bitstream path or git:<rev>:<path> ref.")] string? bridgePath = null,
+                 [Description("Skip loading SRAM SPI bridge before erase.")] bool skipLoadBridge = false,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<FlashEraseRequest, Unit>("flash.erase",
-                        new(MakeConn(), offset, length, bulkErase), ct),
+                        new(MakeConn(indexChain: indexChain), offset, length, bulkErase, unprotectFirst, bridgePath, skipLoadBridge), ct),
                 new() { Name = "erase_flash", Description = "Erase SPI flash sectors or full chip (requires --enable-flash)." }),
 
             McpServerTool.Create(
                 ([Description("True to enable write protection, false to unprotect.")] bool protect,
+                 [Description("Optional explicit bridge bitstream path or git:<rev>:<path> ref.")] string? bridgePath = null,
+                 [Description("Skip loading SRAM SPI bridge.")] bool skipLoadBridge = false,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<FlashProtectRequest, Unit>("flash.protect",
-                        new(MakeConn(), protect), ct),
+                        new(MakeConn(indexChain: indexChain), protect, bridgePath, skipLoadBridge), ct),
                 new() { Name = "set_flash_protection", Description = "Set or clear SPI flash block protection (requires --enable-flash)." }),
 
             McpServerTool.Create(
-                (CancellationToken ct = default) =>
-                    DispatchAsync<AdapterConnectionOptions, Unit>("device.reset", MakeConn(), ct),
+                ([Description("Optional zero-based chain TAP index.")] int? indexChain = null,
+                 CancellationToken ct = default) =>
+                    DispatchAsync<AdapterConnectionOptions, Unit>("device.reset", MakeConn(indexChain: indexChain), ct),
                 new() { Name = "reset_device", Description = "Pulse target FPGA configuration reset/reload (requires --enable-sram)." }),
 
             McpServerTool.Create(
                 ([Description("Aspect: dna, status, or register.")] string aspect = "status",
                  [Description("Register name when aspect is 'register'.")] string? registerName = null,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<DeviceInspectRequest, DeviceInspectResponse>("device.inspect",
-                        new(MakeConn(), aspect, registerName), ct),
+                        new(MakeConn(indexChain: indexChain), aspect, registerName), ct),
                 new() { Name = "read_device_info", Description = "Read target FPGA DNA, status, or configuration register." }),
 
             McpServerTool.Create(
-                ([Description("Path to SVF playback script.")] string svfPath,
+                ([Description("Path or git:<rev>:<path> ref to SVF playback script.")] string svfPath,
                  [Description("Validate only without touching hardware.")] bool dryRun = false,
+                 [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
+                 [Description("Optional expected 64-hex SHA-256 of SVF payload.")] string? expectedSha256 = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<SvfRunRequest, SvfRunReceipt>("svf.run",
-                        new(MakeConn(), svfPath, dryRun), ct),
+                        new(MakeConn(indexChain: indexChain), svfPath, dryRun, expectedSha256), ct),
                 new() { Name = "run_svf", Description = "Validate and execute an SVF file (requires --enable-raw-jtag)." }),
 
             McpServerTool.Create(
@@ -184,9 +233,12 @@ public static class McpServerHost
         string? defaultCable = null,
         string? catalogOverlayPath = null,
         string? defaultPart = null,
-        CancellationToken cancellationToken = default)
+        uint? defaultFreqHz = null,
+        int? defaultIndexChain = null,
+        CancellationToken cancellationToken = default,
+        AdapterConnectionOptions? defaultConnection = null)
     {
-        var tools = BuildTools(service, defaultSimulate, defaultBoard, defaultCable, catalogOverlayPath, defaultPart);
+        var tools = BuildTools(service, defaultSimulate, defaultBoard, defaultCable, catalogOverlayPath, defaultPart, defaultFreqHz, defaultIndexChain, defaultConnection);
         await using var server = McpServer.Create(new StdioServerTransport("fpgaloader"), new()
         {
             ServerInfo = new Implementation { Name = "fpgaloader", Version = "0.1.0" },
