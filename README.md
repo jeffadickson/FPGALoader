@@ -18,6 +18,23 @@ Clean-room **.NET 11 / C# 15** universal FPGA programmer inspired by [`trabucayr
 
 ## Quick Start (.NET 11 / C# 15)
 
+Check the [generated board profiles](docs/support-matrix.md) and
+[Tang 20K bench procedure](docs/tang20k.md) before connecting. Catalog data
+identifies parts and adapters. All live profiles remain experimental.
+For an existing checkout missing RailwayForge or LogForge, run
+`git submodule update --init --recursive` from the repository root.
+The SDK pin is in `global.json`. Physical FTDI operation also requires a
+matching native libusb-1.0 installation and an accessible USB interface.
+
+Automation clients should check `dryRun` before treating a receipt as
+execution evidence. Previews return zero actual counts, separate
+`plannedBytes` or `plannedOperations`, and no measured geometry, ID or
+status. Flash `verificationRequested` describes intent. Only `verified`
+reports success. Geometry is nullable for previews and DFU. The SRAM
+ID and status are now nullable. Recompile typed consumers after updating.
+Image-free `plan` requests query capabilities only. Pass the file to check
+payload constraints. Simulated DFU is unsupported, including dry runs.
+
 ```bash
 git clone --recursive https://github.com/jeffadickson/FPGALoader.git
 cd FPGALoader

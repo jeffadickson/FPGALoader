@@ -43,3 +43,24 @@
 | **M2** | Bench SPI/BPI flash qualification via SFDP + `spiOverJtag` bridges + `OutcomeUnknown` fault recovery | Read-only JEDEC/dump then erase/write/verify on physical flash |
 | **M3** | Live `libusb-1.0` / `hidapi` drivers for CH347, CMSIS-DAP, DirtyJTAG, USB-Blaster I–III, XPCU, J-Link, GWU2X, CH552, ESP-USB-JTAG, DFU, `libgpiod`, `spidev` | Per-cable framing + bench smoke logs |
 | **M4** | Full family promotion across Lattice, Altera/Intel, Efinix, Anlogic, Cologne Chip, QuickLogic, and SVF/XSVF hardware parity | Per-family `docs/evidence/` qualification records |
+
+## Offline preflight and ownership
+
+ProgrammerService wires CommandRegistryBuilder to EndpointResolver,
+ProgrammingPlanCompiler, AdapterSessionFactory, DeviceDiscoveryHandler,
+SramProgrammingHandler and FlashProgrammingHandler. ProgrammerFiles owns
+workspace-relative input resolution. The compiler has no session factory.
+Image-free profiles answer capability queries. Image-bearing previews also
+validate the supplied data. Discovery, target identity, geometry, protection,
+electrical timing and readback still require execution.
+
+The session owns JTAG disposal. A GW2A SPI view borrows it for exactly one
+exclusive operation. A simulated flash remains a separate model. The
+qualification key combines family, operation and backend. Catalog entries
+cannot promote a plan to BenchQualified. Unsupported combinations fail with
+a validation code. See [Tang 20K](tang20k.md) for protocol assumptions.
+
+Regenerate the [board table](support-matrix.md) from the solution root with
+`dotnet run --file tools/SupportMatrix.cs -c Release`. Check the exit code
+and compare stdout before replacing the table. The tool uses a read-only
+host and plan.compile exclusively. No adapter discovery is performed.
