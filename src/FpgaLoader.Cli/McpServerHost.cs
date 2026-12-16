@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Abstractions.Transports;
@@ -17,6 +18,11 @@ namespace FpgaLoader.Cli;
 /// </summary>
 public static class McpServerHost
 {
+    private static readonly JsonSerializerOptions ErrorJsonOptions = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
     /// <summary>Builds the MCP tool collection backed by <paramref name="service"/> (testable without stdio).</summary>
     public static McpServerPrimitiveCollection<McpServerTool> BuildTools(
         ProgrammerService service,
@@ -74,7 +80,8 @@ public static class McpServerHost
                     message = err.Message,
                     outcomeUnknown = err.OutcomeUnknown,
                     recovery = err.Recovery,
-                });
+                    context = err.Context is { Count: > 0 } ? err.Context : null,
+                }, ErrorJsonOptions);
                 throw new McpException(payload);
             }
             return res.Value!;

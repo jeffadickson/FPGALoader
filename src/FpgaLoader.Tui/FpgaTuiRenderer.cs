@@ -109,9 +109,11 @@ public static class FpgaTuiRenderer
         // Bottom 2 lines
         lines.Add(C(Dim, new string('-', w)));
         string statusPlain = snap.LastError is { OutcomeUnknown: true } unk
-            ? $"OUTCOME UNKNOWN [{unk.Code}]: {unk.Recovery?.Guidance ?? unk.Message}"
+            ? $"OUTCOME UNKNOWN [{unk.Code}]: {unk.Recovery?.Guidance ?? unk.Message}" +
+              (unk.Context is { Count: > 0 } ? $" [{unk.Context[0]}]" : string.Empty)
             : snap.LastError is { } err
-                ? $"ERROR [{err.Code}] ({err.Phase}): {err.Message}"
+                ? $"ERROR [{err.Code}] ({err.Phase}): {err.Message}" +
+                  (err.Context is { Count: > 0 } ? $" [{err.Context[0]}]" : string.Empty)
                 : snap.StatusBanner;
         string statusColor = snap.LastError is { OutcomeUnknown: true }
             ? Red + Bold

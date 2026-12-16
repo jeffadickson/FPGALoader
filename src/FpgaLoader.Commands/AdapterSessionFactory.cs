@@ -12,6 +12,7 @@ using FpgaLoader.Transports.Network;
 using FpgaLoader.Transports.Simulated;
 using FpgaLoader.Transports.Usb;
 using LogForge.StaticLogger;
+using RailwayForge;
 using Unit = FpgaLoader.Abstractions.Commands.Unit;
 
 namespace FpgaLoader.Commands;
@@ -55,6 +56,13 @@ internal sealed class AdapterSessionFactory(
                     {
                         var engine = new SpiFlashEngine(spi, ep.Catalog);
                         return await engine.DetectAsync(token)
+                            .WithContextAsync("detect SPI flash")
+                            .TapAsync(geom => Log.Info(
+                                $"Detected SPI flash {geom.VendorName} {geom.ModelName} ({geom.SizeBytes} bytes)",
+                                ("vendor", geom.VendorName),
+                                ("model", geom.ModelName),
+                                ("sizeBytes", geom.SizeBytes),
+                                ("sfdp", geom.SfdpDiscovered)))
                             .BindAsync(geom => action(engine, geom, token))
                             .ConfigureAwait(false);
                     }
@@ -88,6 +96,11 @@ internal sealed class AdapterSessionFactory(
         }
 
         SimulatedSpiFlash? simFlash = null;
+        Log.Debug($"Opening JTAG session via {cable.DriverKind}",
+            ("cable", cable.Id),
+            ("driver", cable.DriverKind),
+            ("clockHz", (long)clockHz),
+            ("simulated", conn.Simulate));
         CommandResult<IBatchedJtagTransport> transportRes;
 
         if (conn.Simulate || cable.DriverKind == "simulated")
@@ -176,7 +189,8 @@ internal sealed class AdapterSessionFactory(
         }
 
         if (transportRes.IsFailure)
-            return CommandResult<OpenSession>.Fail(transportRes.Error!);
+            return CommandResult<OpenSession>.Fail(transportRes.Error!
+                .WithContext("open JTAG session", ErrorMetadata.Of("cable", cable.Id), ErrorMetadata.Of("driver", cable.DriverKind)));
 
         IBatchedJtagTransport rawTransport = transportRes.Value!;
         FileStream? traceFs = null;
@@ -187,7 +201,8 @@ internal sealed class AdapterSessionFactory(
             if (clockRes.IsFailure)
             {
                 await rawTransport.DisposeAsync().ConfigureAwait(false);
-                return CommandResult<OpenSession>.Fail(clockRes.Error!);
+                return CommandResult<OpenSession>.Fail(clockRes.Error!
+                    .WithContext("configure JTAG clock", ErrorMetadata.Of("cable", cable.Id), ErrorMetadata.Of("clockHz", (long)clockHz)));
             }
 
             IBatchedJtagTransport finalTransport = rawTransport;
@@ -294,7 +309,11 @@ internal sealed class AdapterSessionFactory(
                 }
                 var device = DeviceFactory.Create(targetPart, session.Transport, chainSelection, provider);
                 return ValueTask.FromResult(CommandResult<(IFpgaDevice Device, JtagChainSelection? Chain)>.Ok((device, chainSelection)));
-            });
+            })
+            .TapAsync(target => Log.Debug($"Resolved target device {target.Device.Part.Id}",
+                ("part", target.Device.Part.Id),
+                ("chainLength", target.Chain?.Devices.Count ?? 1)))
+            .WithContextAsync("resolve JTAG target device", ErrorMetadata.Of("indexChain", conn.IndexChain ?? 0));
 
     internal ValueTask<CommandResult<ISpiTransport>> OpenSpiFromSessionAsync(
         HostAuthorizationPolicy policy,
@@ -337,7 +356,9 @@ internal sealed class AdapterSessionFactory(
 
                 return bridgeBytesRes.BindValueTaskAsync(bridgeBytes =>
                     bridgeProvider.OpenSpiBridgeAsync(new BridgeSelection(safeBridgePath, skipLoadBridge), bridgeBytes, null, ct));
-            });
+            })
+            .TapAsync(_ => Log.Debug("Opened SPI flash bridge", ("skipLoadBridge", skipLoadBridge)))
+            .WithContextAsync("open SPI flash bridge", ErrorMetadata.Of("skipLoadBridge", skipLoadBridge));
     }
 
     internal sealed class OpenSession : IAsyncDisposable

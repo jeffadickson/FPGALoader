@@ -128,6 +128,7 @@ internal sealed class CommandRegistryBuilder(
                 return CommandResult<TResponse>.Fail(err);
             }
 
+            using var correlation = Log.Correlation();
             using var stage = Log.Stage($"command.{descriptor.Id}",
                 ("command", descriptor.Id),
                 ("tier", descriptor.RequiredTier.ToString()));
@@ -141,12 +142,14 @@ internal sealed class CommandRegistryBuilder(
                 else
                 {
                     var err = result.Error!;
+                    string? contextTrail = Log.IsAnyEnabled ? LogForgeTelemetry.FormatContext(err.Context) : null;
                     if (err.Phase is "validate" or "authorize")
                     {
                         Log.Warn($"Rejected {descriptor.Id}: {err.Message}",
                             ("command", descriptor.Id),
                             ("code", err.Code),
-                            ("phase", err.Phase));
+                            ("phase", err.Phase),
+                            ("context", contextTrail));
                     }
                     else
                     {
@@ -154,7 +157,10 @@ internal sealed class CommandRegistryBuilder(
                             ("command", descriptor.Id),
                             ("code", err.Code),
                             ("phase", err.Phase ?? "execute"),
-                            ("outcomeUnknown", err.OutcomeUnknown));
+                            ("outcomeUnknown", err.OutcomeUnknown),
+                            ("context", contextTrail),
+                            ("recoveryOp", err.OutcomeUnknown ? err.Recovery?.Operation : null),
+                            ("affectedOffset", err.OutcomeUnknown ? err.Recovery?.AffectedOffset : null));
                     }
                 }
                 return result;

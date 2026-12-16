@@ -8,6 +8,7 @@ using FpgaLoader.Formats;
 using FpgaLoader.Memory;
 using FpgaLoader.Transports.Usb;
 using LogForge.StaticLogger;
+using RailwayForge;
 using Unit = FpgaLoader.Abstractions.Commands.Unit;
 
 namespace FpgaLoader.Commands;
@@ -60,13 +61,27 @@ internal sealed class FlashProgrammingHandler(
                         return CommandResult<FlashWriteReceipt>.Fail(spanErr!);
                     return await AdapterPool.ExecuteExclusiveAsync(ctx.Endpoint.AdapterKey, async token =>
                     {
+                        using var dfuStage = Log.Stage("flash.dfu.download",
+                            ("vid", $"0x{dfuVid:X4}"),
+                            ("pid", $"0x{dfuPid:X4}"),
+                            ("alt", (int)alt),
+                            ("bytes", (long)dfuPayload.Length));
                         var usbRes = UsbDeviceEnumerator.OpenUsbDevice(dfuVid, dfuPid, interfaceNumber: 0,
                             req.Connection.Serial, req.Connection.BusNumber, req.Connection.DeviceAddress);
-                        if (usbRes.IsFailure) return CommandResult<FlashWriteReceipt>.Fail(usbRes.Error!);
+                        if (usbRes.IsFailure)
+                        {
+                            return CommandResult<FlashWriteReceipt>.Fail(usbRes.Error!
+                                .WithContext("DFU flash download", ErrorMetadata.Of("alt", (int)alt), ErrorMetadata.Of("bytes", dfuPayload.Length)));
+                        }
                         await using var usbIo = usbRes.Value!;
                         await using var dfu = new UsbDfuTransport(usbIo);
                         var dl = await dfu.DownloadAsync(alt, dfuPayload, null, token).ConfigureAwait(false);
-                        if (dl.IsFailure) return CommandResult<FlashWriteReceipt>.Fail(dl.Error!);
+                        if (dl.IsFailure)
+                        {
+                            return CommandResult<FlashWriteReceipt>.Fail(dl.Error!
+                                .WithContext("DFU flash download", ErrorMetadata.Of("alt", (int)alt), ErrorMetadata.Of("bytes", dfuPayload.Length)));
+                        }
+                        Log.Metric("flash.bytes_written", dfuPayload.Length, "bytes", ("transport", "dfu"));
                         return CommandResult<FlashWriteReceipt>.Ok(new FlashWriteReceipt(null, 0, dfuPayload.Length, Verified: false, ctx.Image.PayloadSha256));
                     }, ct).ConfigureAwait(false);
                 }
@@ -74,12 +89,23 @@ internal sealed class FlashProgrammingHandler(
                 return await sessions.ExecuteWithSpiAsync(ctx.Endpoint, req.Connection, req.BridgePath, req.SkipLoadBridge,
                     async (engine, geom, token) =>
                     {
+                        using var writeStage = Log.Stage("flash.spi.write",
+                            ("segments", segments.Count),
+                            ("bytes", ctx.Image.TotalBytes),
+                            ("verify", req.Verify),
+                            ("bulkErase", req.BulkErase));
+
                         // Pre-validate every segment before erasing or writing segment 0.
                         for (int i = 0; i < segments.Count; i++)
                         {
                             var planCheck = SpiFlashEngine.PlanWrite(geom, segOffsets[i], segments[i].Data.Length, bulkErase: i == 0 && req.BulkErase);
                             if (planCheck.IsFailure)
-                                return CommandResult<FlashWriteReceipt>.Fail(planCheck.Error!);
+                            {
+                                return CommandResult<FlashWriteReceipt>.Fail(planCheck.Error!
+                                    .WithContext("plan flash segment",
+                                        ErrorMetadata.Of("segment", i),
+                                        ErrorMetadata.Of("offset", $"0x{segOffsets[i]:X}")));
+                            }
                         }
 
                         for (int i = 0; i < segments.Count; i++)
@@ -103,7 +129,11 @@ internal sealed class FlashProgrammingHandler(
                                 return CommandResult<FlashWriteReceipt>.Fail(CommandError.UnknownOutcome("flash_multisegment_cancelled",
                                     $"Flash write cancelled before segment {i} after earlier flash segments were written.",
                                     new RecoveryReport("flash.write", req.Offset, ctx.Image.TotalBytes, segOffsets[i],
-                                        "Earlier segments were erased/written; verify flash contents and re-program cleanly.")));
+                                        "Earlier segments were erased/written; verify flash contents and re-program cleanly."))
+                                    .WithContext("write flash segment",
+                                        ErrorMetadata.Of("segment", i),
+                                        ErrorMetadata.Of("offset", $"0x{segOffsets[i]:X}"),
+                                        ErrorMetadata.Of("bytes", segments[i].Data.Length)));
                             }
                             if (res.IsFailure)
                             {
@@ -113,13 +143,20 @@ internal sealed class FlashProgrammingHandler(
                                     err = CommandError.UnknownOutcome("flash_multisegment_partial_write",
                                         $"Segment {i} failed after earlier flash segments were written: {err.Message}",
                                         new RecoveryReport("flash.write", req.Offset, ctx.Image.TotalBytes, segOffsets[i],
-                                            "Earlier segments were erased/written; verify flash contents and re-program cleanly."));
+                                            "Earlier segments were erased/written; verify flash contents and re-program cleanly.")) with
+                                    {
+                                        Context = err.Context
+                                    };
                                 }
-                                return CommandResult<FlashWriteReceipt>.Fail(err);
+                                return CommandResult<FlashWriteReceipt>.Fail(err.WithContext("write flash segment",
+                                    ErrorMetadata.Of("segment", i),
+                                    ErrorMetadata.Of("offset", $"0x{segOffsets[i]:X}"),
+                                    ErrorMetadata.Of("bytes", segments[i].Data.Length)));
                             }
                         }
 
                         long reportedOffset = segments.Count == 1 ? segOffsets[0] : req.Offset;
+                        Log.Metric("flash.bytes_written", ctx.Image.TotalBytes, "bytes", ("transport", "spi"), ("verified", req.Verify));
                         return CommandResult<FlashWriteReceipt>.Ok(
                             new FlashWriteReceipt(geom, reportedOffset, ctx.Image.TotalBytes, req.Verify, ctx.Image.PayloadSha256, VerificationRequested: req.Verify));
                     },
@@ -165,6 +202,9 @@ internal sealed class FlashProgrammingHandler(
         return await sessions.ExecuteWithSpiAsync(epRes.Value!, req.Connection, req.BridgePath, req.SkipLoadBridge,
             async (engine, geom, token) =>
             {
+                using var dumpStage = Log.Stage("flash.spi.dump",
+                    ("offset", req.Offset),
+                    ("length", (long)req.Length));
                 if (req.Offset > geom.SizeBytes || req.Length > geom.SizeBytes - req.Offset)
                 {
                     return CommandResult<FlashDumpReceipt>.Fail(CommandError.Validation("flash_range_out_of_bounds",
@@ -246,7 +286,12 @@ internal sealed class FlashProgrammingHandler(
 
                         var prodRes = producer.IsCompletedSuccessfully ? producer.Result : null;
                         if (prodRes is { IsFailure: true })
-                            return CommandResult<FlashDumpReceipt>.Fail(prodRes.Error!);
+                        {
+                            return CommandResult<FlashDumpReceipt>.Fail(prodRes.Error!
+                                .WithContext("dump SPI flash",
+                                    ErrorMetadata.Of("offset", $"0x{req.Offset:X}"),
+                                    ErrorMetadata.Of("length", req.Length)));
+                        }
 
                         return CommandResult<FlashDumpReceipt>.Fail(CommandError.Execution("flash_dump_failed",
                             $"Flash dump failed: {ex.Message}"));
@@ -259,10 +304,16 @@ internal sealed class FlashProgrammingHandler(
 
                     var readRes = await producer.ConfigureAwait(false);
                     if (readRes.IsFailure)
-                        return CommandResult<FlashDumpReceipt>.Fail(readRes.Error!);
+                    {
+                        return CommandResult<FlashDumpReceipt>.Fail(readRes.Error!
+                            .WithContext("dump SPI flash",
+                                ErrorMetadata.Of("offset", $"0x{req.Offset:X}"),
+                                ErrorMetadata.Of("length", req.Length)));
+                    }
 
                     File.Move(tempPath, resolvedOutputPath, overwrite: allowDumpOverwrite);
                     string hash = Convert.ToHexStringLower(hasher.GetHashAndReset());
+                    Log.Metric("flash.bytes_dumped", bytesWritten, "bytes");
                     return CommandResult<FlashDumpReceipt>.Ok(new FlashDumpReceipt(geom, req.Offset, (int)bytesWritten, resolvedOutputPath, hash));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -295,9 +346,19 @@ internal sealed class FlashProgrammingHandler(
                 : CommandResult<Unit>.Ok(Unit.Value))
             .BindAsync(_ => resolver.ResolveEndpointAsync(req.Connection, ct))
             .BindAsync(ep => sessions.ExecuteWithSpiAsync(ep, req.Connection, req.BridgePath, req.SkipLoadBridge,
-                (engine, geom, token) =>
-                    SpiFlashEngine.PlanWrite(geom, req.Offset, req.BulkErase ? geom.SizeBytes : req.Length, req.BulkErase)
-                        .BindValueTaskAsync(plan => engine.EraseAsync(geom, plan, req.UnprotectFirst, null, token)),
+                async (engine, geom, token) =>
+                {
+                    using var eraseStage = Log.Stage("flash.spi.erase",
+                        ("offset", req.Offset),
+                        ("length", req.BulkErase ? geom.SizeBytes : req.Length),
+                        ("bulkErase", req.BulkErase));
+                    return await SpiFlashEngine.PlanWrite(geom, req.Offset, req.BulkErase ? geom.SizeBytes : req.Length, req.BulkErase)
+                        .BindValueTaskAsync(plan => engine.EraseAsync(geom, plan, req.UnprotectFirst, null, token))
+                        .WithContextAsync("erase SPI flash",
+                            ErrorMetadata.Of("offset", $"0x{req.Offset:X}"),
+                            ErrorMetadata.Of("bulkErase", req.BulkErase))
+                        .ConfigureAwait(false);
+                },
                 ct));
 
     internal Task<CommandResult<Unit>> ProtectFlashAsync(FlashProtectRequest req, CancellationToken ct) =>
@@ -310,6 +371,12 @@ internal sealed class FlashProgrammingHandler(
                 : CommandResult<Unit>.Ok(Unit.Value))
             .BindAsync(_ => resolver.ResolveEndpointAsync(req.Connection, ct))
             .BindAsync(ep => sessions.ExecuteWithSpiAsync(ep, req.Connection, req.BridgePath, req.SkipLoadBridge,
-                (engine, geom, token) => engine.SetProtectionAsync(geom, req.Protect, token),
+                async (engine, geom, token) =>
+                {
+                    using var protectStage = Log.Stage("flash.spi.protect", ("protect", req.Protect));
+                    return await engine.SetProtectionAsync(geom, req.Protect, token)
+                        .WithContextAsync("set SPI flash protection", ErrorMetadata.Of("protect", req.Protect))
+                        .ConfigureAwait(false);
+                },
                 ct));
 }

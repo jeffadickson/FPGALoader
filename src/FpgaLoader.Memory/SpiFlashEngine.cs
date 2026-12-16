@@ -131,7 +131,8 @@ public sealed class SpiFlashEngine
                     Supports4ByteAddressing: supports4B,
                     SfdpDiscovered: sfdp is not null,
                     StatusRegister: sr));
-            });
+            })
+            .WithContextAsync("probe SPI flash JEDEC ID");
 
     /// <summary>Computes minimal sector erase and page program plan, validating bounds before any write.</summary>
     public static CommandResult<SpiFlashWritePlan> PlanWrite(
@@ -186,7 +187,16 @@ public sealed class SpiFlashEngine
     }
 
     /// <summary>Reads <paramref name="length"/> bytes from flash starting at <paramref name="offset"/>.</summary>
-    public async ValueTask<CommandResult<byte[]>> ReadAsync(
+    public ValueTask<CommandResult<byte[]>> ReadAsync(
+        SpiFlashGeometry geometry,
+        long offset,
+        int length,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        ReadCoreAsync(geometry, offset, length, progress, cancellationToken)
+            .WithContextAsync("read SPI flash");
+
+    private async ValueTask<CommandResult<byte[]>> ReadCoreAsync(
         SpiFlashGeometry geometry,
         long offset,
         int length,
@@ -242,7 +252,17 @@ public sealed class SpiFlashEngine
     /// Buffers are rented from <see cref="System.Buffers.ArrayPool{T}.Shared"/>; consumers must return each buffer in a finally block.
     /// Always completes the writer upon completion, failure, or cancellation.
     /// </summary>
-    public async Task<CommandResult<Unit>> StreamReadToChannelAsync(
+    public Task<CommandResult<Unit>> StreamReadToChannelAsync(
+        SpiFlashGeometry geometry,
+        long offset,
+        int length,
+        ChannelWriter<(byte[] Buffer, int Length)> writer,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        StreamReadToChannelCoreAsync(geometry, offset, length, writer, progress, cancellationToken)
+            .WithContextAsync("read SPI flash");
+
+    private async Task<CommandResult<Unit>> StreamReadToChannelCoreAsync(
         SpiFlashGeometry geometry,
         long offset,
         int length,
@@ -316,7 +336,16 @@ public sealed class SpiFlashEngine
     }
 
     /// <summary>Erases the planned flash sectors or full chip.</summary>
-    public async ValueTask<CommandResult<Unit>> EraseAsync(
+    public ValueTask<CommandResult<Unit>> EraseAsync(
+        SpiFlashGeometry geometry,
+        SpiFlashWritePlan plan,
+        bool unprotectFirst,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        EraseCoreAsync(geometry, plan, unprotectFirst, progress, cancellationToken)
+            .WithContextAsync("erase SPI flash");
+
+    private async ValueTask<CommandResult<Unit>> EraseCoreAsync(
         SpiFlashGeometry geometry,
         SpiFlashWritePlan plan,
         bool unprotectFirst,
@@ -461,7 +490,19 @@ public sealed class SpiFlashEngine
     }
 
     /// <summary>Erases, programs, and optionally verifies <paramref name="payload"/> in flash (FPL-002, FPL-007).</summary>
-    public async ValueTask<CommandResult<Unit>> WriteAndVerifyAsync(
+    public ValueTask<CommandResult<Unit>> WriteAndVerifyAsync(
+        SpiFlashGeometry geometry,
+        long offset,
+        ReadOnlyMemory<byte> payload,
+        bool bulkErase,
+        bool unprotectFirst,
+        bool verify,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        WriteAndVerifyCoreAsync(geometry, offset, payload, bulkErase, unprotectFirst, verify, progress, cancellationToken)
+            .WithContextAsync("write and verify SPI flash");
+
+    private async ValueTask<CommandResult<Unit>> WriteAndVerifyCoreAsync(
         SpiFlashGeometry geometry,
         long offset,
         ReadOnlyMemory<byte> payload,
@@ -711,7 +752,14 @@ public sealed class SpiFlashEngine
     }
 
     /// <summary>Sets or clears block protection (including SST26 global block unlock) while preserving non-BP status bits.</summary>
-    public async ValueTask<CommandResult<Unit>> SetProtectionAsync(
+    public ValueTask<CommandResult<Unit>> SetProtectionAsync(
+        SpiFlashGeometry geometry,
+        bool protect,
+        CancellationToken cancellationToken) =>
+        SetProtectionCoreAsync(geometry, protect, cancellationToken)
+            .WithContextAsync("configure SPI flash protection");
+
+    private async ValueTask<CommandResult<Unit>> SetProtectionCoreAsync(
         SpiFlashGeometry geometry,
         bool protect,
         CancellationToken cancellationToken)

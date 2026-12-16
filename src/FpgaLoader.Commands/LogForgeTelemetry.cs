@@ -28,6 +28,9 @@ public static class LogForgeTelemetry
             cfg.Enabled = true;
             cfg.MinimumLevel = options.MinimumLevel;
             cfg.ConsoleEnabled = false; // Never pollute stdout (JSON/MCP/TUI safety)
+            cfg.RedactEnabled = true;
+            cfg.RedactKeys.Add("confirmationToken");
+            cfg.RedactKeys.Add("confirmation_token");
             cfg.FilePath = options.FilePath;
             cfg.TcpEndpoint = options.TcpEndpoint;
             cfg.UdpEndpoint = options.UdpEndpoint;
@@ -37,6 +40,11 @@ public static class LogForgeTelemetry
         if (options.EnableBacktrace)
             Log.EnableBacktrace(Math.Max(1, options.BacktraceCapacity), StaticLogLevel.Debug, autoDumpOnError: true);
     }
+
+    /// <summary>Formats an optional error breadcrumb list into a compact arrow-delimited trail.</summary>
+    /// <param name="context">Ordered outermost-to-innermost error context frames.</param>
+    public static string? FormatContext(IReadOnlyList<string>? context) =>
+        context is { Count: > 0 } ? string.Join(" -> ", context) : null;
 
     /// <summary>Parses a CLI log level string (<c>trace</c>..<c>off</c>).</summary>
     public static bool TryParseLevel(string? raw, out StaticLogLevel level)
