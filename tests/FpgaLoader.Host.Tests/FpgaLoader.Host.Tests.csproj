@@ -6,6 +6,7 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="coverlet.collector" Version="10.1.1" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.0" />
     <PackageReference Include="xunit" Version="2.9.3" />
@@ -18,6 +19,7 @@
     <ProjectReference Include="..\..\external\LogForge\src\LogForge.StaticLogger\LogForge.StaticLogger.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
+    <ProjectReference Include="..\..\src\FpgaLoader.Devices\FpgaLoader.Devices.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Commands\FpgaLoader.Commands.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Tui\FpgaLoader.Tui.csproj" />
     <ProjectReference Include="..\..\src\FpgaLoader.Cli\FpgaLoader.Cli.csproj" />

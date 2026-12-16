@@ -57,6 +57,7 @@ public static class McpServerHost
                 UseDfu: defaultConnection?.UseDfu ?? false,
                 DfuAltSetting: defaultConnection?.DfuAltSetting,
                 Simulate: effectiveSimulate,
+                GowinMode011: defaultConnection?.GowinMode011 ?? false,
                 TracePath: defaultConnection?.TracePath,
                 CatalogOverlayPath: effectiveOverlay);
 
@@ -115,9 +116,15 @@ public static class McpServerHost
                  [Description("Program external SPI flash even on boards without embedded flash declaration.")] bool externalFlash = false,
                  [Description("Optional expected 64-hex SHA-256 of payload.")] string? expectedSha256 = null,
                  [Description("Optional zero-based chain TAP index.")] int? indexChain = null,
+                 bool unprotectFirst = false,
+                 string targetFlash = "primary",
+                 bool skipLoadBridge = false,
+                 bool skipReset = false,
+                 string? bridgePath = null,
                  CancellationToken ct = default) =>
                     DispatchAsync<PlanCompileRequest, ProgrammingPlan>("plan.compile",
-                        new(operation, MakeConn(indexChain: indexChain), imagePath, fileType, flashOffset, bulkErase, verify, externalFlash, expectedSha256), ct),
+                        new(operation, MakeConn(indexChain: indexChain), imagePath, fileType, flashOffset, bulkErase, verify, externalFlash, expectedSha256,
+                            unprotectFirst, targetFlash, bridgePath, skipLoadBridge, skipReset), ct),
                 new() { Name = "plan_operation", Description = "Compile and validate an immutable programming plan offline (dry-run)." }),
 
             McpServerTool.Create(

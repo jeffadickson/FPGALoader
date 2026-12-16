@@ -105,3 +105,61 @@ STATEMENT: >>>
 Each target family and operation shall declare an explicit QualificationLevel
 and prevent unsupported capability invocations during offline planning.
 <<<
+
+[REQUIREMENT]
+UID: FPL-011
+STATUS: Draft
+TITLE: Preview and execution evidence
+STATEMENT: >>>
+A dry run shall open no adapter and report DryRun=true, zero executed bytes
+or operations, and separate planned counts. It shall never claim verification,
+synthesize measured geometry, or report a measured device ID or status.
+Flash receipts shall expose verification intent separately from success.
+<<<
+
+[REQUIREMENT]
+UID: FPL-012
+STATUS: Draft
+TITLE: Shared programming preflight
+STATEMENT: >>>
+Image-bearing plans, previews and writes shall reject invalid image types,
+invalid flash address ranges, unavailable SPI providers and unsupported DFU
+flags before acquisition. DFU shall require nonzero USB identifiers and a
+single zero-based image. Image-free plans shall be capability queries only.
+No profile shall inherit bench status from a catalog descriptor.
+<<<
+
+[REQUIREMENT]
+UID: FPL-013
+STATUS: Draft
+TITLE: Experimental GW2A SPI forwarding
+STATEMENT: >>>
+Native forwarding shall require explicit MODE[2:0]=011 confirmation, the
+FTDI MPSSE backend, one matching GW2A-18C TAP and no bridge image.
+Each single-lane transfer shall enter Pause-DR before Shift-DR, send MSB
+first and capture any response under the same chip select. The host shall
+reject empty commands and frames over 1048576 bytes including read clocks.
+The session owner shall retain disposal responsibility. Bench qualification
+requires independent physical evidence for the board, operation and transport.
+<<<
+
+[REQUIREMENT]
+UID: FPL-014
+STATUS: Draft
+TITLE: Command composition and offline inventory
+STATEMENT: >>>
+ProgrammerService shall compose separate registry, endpoint, plan, session,
+discovery, SRAM and flash components. The board support table shall be
+reproducible from the registered planning command without hardware access.
+<<<
+
+[REQUIREMENT]
+UID: FPL-015
+STATUS: Draft
+TITLE: Representable FTDI clock ceilings
+STATEMENT: >>>
+For MPSSE, the physical rational frequency shall never exceed the caller's
+ceiling, including before integer reporting. A ceiling below 458 Hz at the
+60 MHz source or below 92 Hz at the divided 12 MHz source shall be rejected
+before programming the adapter. A 16-bit divisor shall never saturate silently.
+<<<

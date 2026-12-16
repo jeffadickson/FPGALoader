@@ -78,12 +78,13 @@ public static class ModernCli
                 c.Options.Add(o);
         }
 
+        var mode011 = new Option<bool>("--gowin-mode-011") { Description = "Confirm GW2A MODE[2:0]=011 for experimental SPI forwarding." };
         void AddConnectionOptions(Command c)
         {
             foreach (Option o in new Option[]
             {
                 jsonOpt, boardOpt, cableOpt, partOpt, freqOpt, vidOpt, pidOpt, busOpt, devOpt,
-                serialOpt, chanOpt, pinsOpt, invertEdgeOpt, dfuOpt, altSettingOpt,
+                serialOpt, chanOpt, pinsOpt, invertEdgeOpt, dfuOpt, altSettingOpt, mode011,
                 legacyOpt, indexOpt, miscOpt, simOpt, traceOpt, overlayOpt, xvcOpt, ipOpt, portOpt
             })
                 c.Options.Add(o);
@@ -214,6 +215,7 @@ public static class ModernCli
                 RemotePort: r.GetValue(portOpt),
                 UseXvc: r.GetValue(xvcOpt),
                 UseDfu: r.GetValue(dfuOpt),
+                GowinMode011: r.GetValue(mode011),
                 DfuAltSetting: altRaw is int alt ? (byte)alt : null,
                 Simulate: r.GetValue(simOpt),
                 TracePath: r.GetValue(traceOpt),
@@ -368,12 +370,18 @@ public static class ModernCli
         planCmd.Options.Add(bulkOpt);
         planCmd.Options.Add(extFlashOpt);
         planCmd.Options.Add(sha256Opt);
+        planCmd.Options.Add(unprotOpt);
+        planCmd.Options.Add(targetFlashOpt);
+        planCmd.Options.Add(bridgeOpt);
+        planCmd.Options.Add(skipBridgeOpt);
+        planCmd.Options.Add(skipResetOpt);
         AddConnectionOptions(planCmd);
         planCmd.SetAction((r, ct) => EmitResultAsync<PlanCompileRequest, ProgrammingPlan>(
             "plan.compile",
             conn => TryParseLongOrDefault(r.GetValue(offsetOpt), 0, "--offset", out long off, out string? err)
                 ? (new PlanCompileRequest(r.GetRequiredValue(planOpArg), conn!, r.GetValue(planFileArg), r.GetValue(ftOpt),
-                    off, r.GetValue(bulkOpt), r.GetValue(verifyOpt), r.GetValue(extFlashOpt), r.GetValue(sha256Opt)), null)
+                    off, r.GetValue(bulkOpt), r.GetValue(verifyOpt), r.GetValue(extFlashOpt), r.GetValue(sha256Opt),
+                    r.GetValue(unprotOpt), r.GetValue(targetFlashOpt) ?? "primary", r.GetValue(bridgeOpt), r.GetValue(skipBridgeOpt), r.GetValue(skipResetOpt)), null)
                 : (null, err),
             useConn: true, r.GetValue(jsonOpt), ct, r));
 
@@ -543,6 +551,7 @@ public static class ModernCli
         mcpCmd.Options.Add(devOpt);
         mcpCmd.Options.Add(serialOpt);
         mcpCmd.Options.Add(chanOpt);
+        mcpCmd.Options.Add(mode011);
         mcpCmd.Options.Add(legacyOpt);
         mcpCmd.Options.Add(indexOpt);
         mcpCmd.Options.Add(miscOpt);

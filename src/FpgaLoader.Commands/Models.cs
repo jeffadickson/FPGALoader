@@ -31,7 +31,8 @@ public sealed record AdapterConnectionOptions(
     byte? DfuAltSetting = null,
     bool Simulate = false,
     string? TracePath = null,
-    string? CatalogOverlayPath = null);
+    string? CatalogOverlayPath = null,
+    bool GowinMode011 = false);
 
 /// <summary>Immutable preflight plan produced by two-phase validation prior to opening hardware (FPL-002).</summary>
 public sealed record ProgrammingPlan(
@@ -49,7 +50,11 @@ public sealed record ProgrammingPlan(
     bool VerifyAfterWrite,
     bool BulkErase,
     QualificationLevel Qualification,
-    string Summary);
+    string Summary)
+{
+    /// <summary>Family, operation and actual backend used to evaluate support.</summary>
+    public string Profile { get; init; } = "";
+}
 
 /// <summary>Request for <c>catalog.list</c>.</summary>
 public sealed record CatalogListRequest(string Kind = "all", string? CatalogOverlayPath = null);
@@ -94,7 +99,12 @@ public sealed record PlanCompileRequest(
     bool BulkErase = false,
     bool Verify = false,
     bool ExternalFlash = false,
-    string? ExpectedSha256 = null);
+    string? ExpectedSha256 = null,
+    bool UnprotectFirst = false,
+    string TargetFlash = "primary",
+    string? BridgePath = null,
+    bool SkipLoadBridge = false,
+    bool SkipReset = false);
 
 /// <summary>Request for <c>chain.detect</c>.</summary>
 public sealed record DetectRequest(AdapterConnectionOptions Connection, bool IncludeFlash = false);
@@ -132,11 +142,14 @@ public sealed record FlashWriteRequest(
 
 /// <summary>Receipt for <c>flash.write</c>.</summary>
 public sealed record FlashWriteReceipt(
-    SpiFlashGeometry Geometry,
+    SpiFlashGeometry? Geometry,
     long Offset,
     long BytesWritten,
     bool Verified,
-    string PayloadSha256);
+    string PayloadSha256,
+    bool DryRun = false,
+    long? PlannedBytes = null,
+    bool VerificationRequested = false);
 
 /// <summary>Request for <c>flash.dump</c>.</summary>
 public sealed record FlashDumpRequest(
@@ -195,7 +208,7 @@ public sealed record SvfRunRequest(
     string? ExpectedSha256 = null);
 
 /// <summary>Receipt for <c>svf.run</c>.</summary>
-public sealed record SvfRunReceipt(int OperationsExecuted, string Sha256);
+public sealed record SvfRunReceipt(int OperationsExecuted, string Sha256, bool DryRun = false, int? PlannedOperations = null);
 
 /// <summary>Request for <c>bsdl.inspect</c>.</summary>
 public sealed record BsdlInspectRequest(string BsdlPath);

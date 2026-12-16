@@ -83,11 +83,13 @@ public sealed record DeviceStatus(
 /// <summary>Receipt returned after a verified volatile SRAM load.</summary>
 public sealed record SramLoadReceipt(
     string PartId,
-    uint IdCode,
+    uint? IdCode,
     long BytesTransferred,
     string PayloadSha256,
-    uint StatusRegister,
-    bool Verified);
+    uint? StatusRegister,
+    bool Verified,
+    bool DryRun = false,
+    long? PlannedBytes = null);
 
 /// <summary>Bridge selection configuration for JTAG-to-SPI/BPI flash access.</summary>
 public sealed record BridgeSelection(
