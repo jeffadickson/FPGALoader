@@ -132,4 +132,41 @@ public sealed class RailwayForgeIntegrationTests
 
         Assert.True(HardwareCatalog.Default.ValidateAllIntegrity().IsOk);
     }
+
+    [Fact]
+    public void CommandResult_InteroperatesWithRailwayForgeContextualError_WrapCause_AndStatePassingValidationBag()
+    {
+        var recovery = new RecoveryReport("flash.write", 0x2000, 4096, 0x2000, "Inspect flash status register before retry.");
+        CommandError rootCause = CommandError.UnknownOutcome("spi_wip_timeout", "WIP poll timed out.", recovery);
+
+        Result<int, ContextualError<CommandError>> withTrail = CommandResult<int>.Fail(rootCause)
+            .ToRailwayResult()
+            .WithContext("program page", ErrorMetadata.Of("offset", "0x2000"), ErrorMetadata.Of("pageSize", 256))
+            .WithContext("write flash image");
+
+        Assert.True(withTrail.TryGetError(out ContextualError<CommandError> ctxErr));
+        Assert.Equal(2, ctxErr.ContextDepth);
+        Assert.Equal("write flash image", ctxErr.ContextFrames[0].Context);
+        Assert.Equal("program page", ctxErr.ContextFrames[1].Context);
+        Assert.True(ctxErr.Cause.OutcomeUnknown);
+        Assert.Equal(recovery, ctxErr.Cause.Recovery);
+
+        // WrapCause across error domains preserves the original CommandError as RootCauseObject
+        CommandError outer = CommandError.Execution("command_failed", "Flash programming aborted.");
+        Result<int, ContextualError<CommandError>> wrapped = CommandResult<int>.Fail(rootCause)
+            .ToRailwayResult()
+            .WrapCause(outer, "execute flash.write");
+
+        Assert.True(wrapped.TryGetError(out ContextualError<CommandError> wrappedErr));
+        Assert.Equal("command_failed", wrappedErr.Cause.Code);
+        Assert.Same(rootCause, ((IContextualError)wrappedErr).RootCauseObject);
+
+        // Closure-free ValidationBag.Check<TState>
+        var bag = new ValidationBag<CommandError>();
+        bag.Check(false, "tangprimer20k", static board => CommandError.Validation("bad_board", $"Invalid board '{board}'."));
+        Result<IReadOnlyList<CommandError>> bagRes = bag.Build();
+        Assert.True(bagRes.TryGetError(out var bagErrors));
+        Assert.Single(bagErrors!);
+        Assert.Equal("bad_board", bagErrors![0].Code);
+    }
 }
