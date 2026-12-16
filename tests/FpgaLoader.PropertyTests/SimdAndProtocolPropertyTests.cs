@@ -192,10 +192,28 @@ public sealed class SimdAndProtocolPropertyTests
 
         Gen.Select(Gen.UInt[1, 30_000_000], Gen.Bool).Sample((reqHz, div5) =>
         {
-            var (_, actual) = FpgaLoader.Transports.Usb.FtdiMpsseCodec.ComputeDivisor(reqHz, div5);
+            // Check the rational clock before integer truncation can hide overspeed.
+            ulong source = div5 ? 6_000_000UL : 30_000_000UL;
+            if (reqHz * 65536UL < source)
+            {
+                Assert.Throws<ArgumentOutOfRangeException>(() =>
+                    FpgaLoader.Transports.Usb.FtdiMpsseCodec.ComputeDivisor(reqHz, div5));
+                return;
+            }
+            var (div, actual) = FpgaLoader.Transports.Usb.FtdiMpsseCodec.ComputeDivisor(reqHz, div5);
+            Assert.True((div + 1UL) * reqHz >= source && (ulong)div * reqHz < source);
             Assert.True(actual > 0 && actual <= reqHz);
         }, iter: FuzzConfig.CsCheckIter, time: SliceSeconds);
     }
+
+    // CsCheck seed arfD4lMYm3K2 minimized to (2, false).
+    [Theory]
+    [InlineData(2u, false)]
+    [InlineData(457u, false)]
+    [InlineData(91u, true)]
+    public void ImpossibleClockCeilingsAreRejected(uint hz, bool divideByFive) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            FpgaLoader.Transports.Usb.FtdiMpsseCodec.ComputeDivisor(hz, divideByFive));
 
     [Fact]
     public void FormatParsers_NeverThrowOnArbitraryCorruptOrCompressedInputs()

@@ -25,14 +25,18 @@ public static class FtdiMpsseCodec
     /// <summary>MPSSE opcode: Send Immediate (flush FTDI TX buffer back to host).</summary>
     public const byte CmdSendImmediate = 0x87;
 
+    /// <summary>Smallest integer ceiling in Hz achievable with a 16-bit divisor and the selected source.</summary>
+    public static uint MinimumClockHz(bool divideBy5 = false) =>
+        ((divideBy5 ? 6_000_000u : 30_000_000u) + ushort.MaxValue) / 65_536u;
+
     /// <summary>
     /// Computes the FTDI MPSSE 16-bit clock divisor, rounding UP so actual TCK never exceeds <paramref name="requestedHz"/>.
     /// Base clock is 60 MHz when <paramref name="divideBy5"/> is false, or 12 MHz when true.
     /// </summary>
     public static (ushort Divisor, uint ActualHz) ComputeDivisor(uint requestedHz, bool divideBy5 = false)
     {
-        if (requestedHz == 0)
-            throw new ArgumentOutOfRangeException(nameof(requestedHz), "Clock frequency must be positive.");
+        if (requestedHz < MinimumClockHz(divideBy5))
+            throw new ArgumentOutOfRangeException(nameof(requestedHz), "Clock ceiling is below the MPSSE minimum.");
 
         ulong baseHalfHz = divideBy5 ? 6_000_000UL : 30_000_000UL;
         if (requestedHz >= baseHalfHz)
@@ -40,7 +44,7 @@ public static class FtdiMpsseCodec
 
         // TCK = baseHalfHz / (1 + divisor) <= requestedHz  =>  divisor >= ceil(baseHalfHz / requestedHz) - 1
         ulong ceilRatio = (baseHalfHz + requestedHz - 1) / requestedHz;
-        ulong divisor = Math.Clamp(ceilRatio - 1, 0, ushort.MaxValue);
+        ulong divisor = ceilRatio - 1;
         uint actual = (uint)(baseHalfHz / (1 + divisor));
         return ((ushort)divisor, actual);
     }
@@ -203,6 +207,8 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
         byte? highValue = null,
         byte? highDirection = null)
     {
+        if (clockHz < FtdiMpsseCodec.MinimumClockHz())
+            return CommandResult<Unit>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz."));
         // Reset SIO, purge RX/TX, set latency timer to 1ms, enable MPSSE bitmode (0x02)
         var r1 = await usb.ControlTransferAsync(0x40, 0x00, 0x0000, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
         if (r1.IsFailure) return CommandResult<Unit>.Fail(r1.Error!);
@@ -222,6 +228,8 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
     /// <inheritdoc />
     public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
+        if (requestedHz < FtdiMpsseCodec.MinimumClockHz())
+            return CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz."));
         var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
         byte[] cmd = [0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)];
         var wr = await usb.BulkWriteAsync(epOut, cmd, 2000, cancellationToken).ConfigureAwait(false);
@@ -374,6 +382,8 @@ public sealed class FtdiMpsseSpiTransport : ISpiTransport
     /// <inheritdoc />
     public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
+        if (requestedHz < FtdiMpsseCodec.MinimumClockHz())
+            return CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz."));
         var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
         byte[] cmd = [0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)];
         var wr = await usb.BulkWriteAsync(epOut, cmd, 2000, cancellationToken).ConfigureAwait(false);

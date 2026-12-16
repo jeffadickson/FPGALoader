@@ -113,8 +113,8 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
     {
         if (string.IsNullOrWhiteSpace(libraryPath))
             return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Validation("missing_libftdi_path", "Path to libftdi shared library is required."));
-        if (clockHz == 0)
-            return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Validation("invalid_clock", "Clock frequency must be positive."));
+        if (clockHz < FtdiMpsseCodec.MinimumClockHz())
+            return CommandResult<LibFtdiMpsseTransport>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz."));
 
         nint lib = 0;
         nint ctx = 0;
@@ -264,8 +264,8 @@ public sealed class LibFtdiMpsseTransport : IBatchedJtagTransport
         cancellationToken.ThrowIfCancellationRequested();
         if (Volatile.Read(ref disposed) != 0)
             return ValueTask.FromResult(CommandResult<uint>.Fail(CommandError.Execution("libftdi_disposed", "LibFtdiMpsseTransport has been disposed.")));
-        if (requestedHz == 0)
-            return ValueTask.FromResult(CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "Clock frequency must be positive.")));
+        if (requestedHz < FtdiMpsseCodec.MinimumClockHz())
+            return ValueTask.FromResult(CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz.")));
 
         var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
         Span<byte> cmd = stackalloc byte[4];
