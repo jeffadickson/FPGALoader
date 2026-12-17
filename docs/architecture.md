@@ -24,12 +24,12 @@
          +---------------+---------------+---------------+---------------+
          |               |               |               |               |
    Transports.Usb   FtdiLegacy    Transports.Network   Transports.Linux  Transports.Simulated
-  (libusb+hidapi)   (libftdi)       (XVC, RBB)         (gpiod, spidev)  (Behavioral + Faults)
+  (WinUSB/libusb/HID) (libftdi)     (XVC, RBB)         (gpiod, spidev)  (Behavioral + Faults)
 ```
 
 ## 2. Transport Substrate Strategy
 
-- **Primary USB Substrate (`FpgaLoader.Transports.Usb`)**: Uses `[LibraryImport]` P/Invoke over `libusb-1.0` and `hidapi` behind an injectable `IUsbEndpointIo` seam so all USB packet encoders (FTDI MPSSE/SPI, CH347, CMSIS-DAP, DirtyJTAG, USB DFU 1.1) are 100% unit-testable without physical hardware.
+- **USB transport** uses source-generated interop for WinUSB and libusb behind `IUsbEndpointIo`. HID uses its own report contract. Protocol encoders remain independent of native handles.
 - **Optional Legacy Backend (`FpgaLoader.Transports.FtdiLegacy`)**: Wraps `libftdi` behind the same `IBatchedJtagTransport` contract for A/B differential trace parity on existing FTDI setups.
 - **Network Transports (`FpgaLoader.Transports.Network`)**: Pure managed async TCP `XvcClientTransport`, `XvcServerHost`, and `RemoteBitbangTransport`.
 - **Simulation Transport (`FpgaLoader.Transports.Simulated`)**: Stateful multi-TAP IEEE 1149.1 behavioral model and JESD216 SFDP SPI flash model with fault injection for `OutcomeUnknown` testing.
@@ -45,6 +45,32 @@
 | **M4** | Full family promotion across Lattice, Altera/Intel, Efinix, Anlogic, Cologne Chip, QuickLogic, and SVF/XSVF hardware parity | Per-family `docs/evidence/` qualification records |
 
 ## Offline preflight and ownership
+
+### Windows USB path (FPL-019 and FPL-020)
+
+UsbDeviceEnumerator applies the same host policy to discovery and opening
+for CLI, compatibility CLI, TUI and MCP. WindowsUsb uses Configuration
+Manager to list present WinUSB service instances, read their registered
+DeviceInterfaceGUIDs and obtain enabled paths. Composite functions are
+grouped by parent for scans. Opening filters by interface, hub, port and
+serial. A Windows location must fit the existing two positive byte fields.
+Unsupported layouts can use the libusb backend. Only discovery unavailability
+permits automatic fallback. An explicit backend never switches.
+
+WinUsbIo owns an overlapped file and its WinUSB interface. Calls complete
+synchronously with pinned buffers. The lock covers pipe timeout changes,
+transfers and disposal. Cancellation is checked before dispatch. An in-flight
+call waits for completion or the driver timeout. Short IN responses are
+allowed. Failed or incomplete OUT transfers return a failure to the protocol
+layer without replay. The existing session pool still owns adapter exclusion.
+
+This reuses the system [WinUSB API](https://learn.microsoft.com/en-us/windows/win32/api/winusb/nf-winusb-winusb_initialize)
+and [Configuration Manager](https://learn.microsoft.com/en-us/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_get_device_id_listw)
+instead of adding a wrapper package. Existing libusb remains the portable
+implementation. Neither driver installation nor DLL redistribution is needed
+for a WinUSB-bound Sipeed interface.
+
+### Portable USB path
 
 The USB backend uses the .NET [native library resolver](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/native-library-loading)
 and existing [libusb string descriptor API](https://libusb.sourceforge.io/api-1.0/group__libusb__desc.html).

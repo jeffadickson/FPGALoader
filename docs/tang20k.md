@@ -11,7 +11,9 @@ and case when selecting an adapter.
 After the owner releases the board for detection, run these commands from
 the checkout root with a Release build. Check the scan before running detect.
 If multiple devices share the serial, add `--bus` and `--dev` with their
-current values. Do not reuse an old USB address after reconnecting.
+current values. WinUSB reported hub 4, port 3 on this bench. Libusb
+reported bus 1, address 28. Never reuse locations across backends or
+after reconnecting.
 
 ```powershell
 $d = 'src/FpgaLoader.Cli/bin/Release/net11.0'
@@ -24,7 +26,17 @@ dotnet $cli detect --cable ft2232 --ftdi-channel A --freq 1000000 --ftdi-serial 
 All three detections returned one TAP at index 0, IDCODE 0x0000081B,
 no BYPASS, and catalog match gw2a-18c. This checks JTAG identification
 only. No flash probe, memory programming, erase or design verification
-was performed. See [verification evidence](evidence/usb-discovery.md).
+was performed. See the [original libusb evidence](evidence/usb-discovery.md)
+and [native Windows comparison](evidence/winusb.md).
+
+For a fresh-process check of loaded modules after exclusive release,
+run the following from the solution root. The tool requires the named
+SIPEED probe and invokes only usb.scan and chain.detect through a read-only host.
+
+```powershell
+if (!(Test-Path -LiteralPath tools -PathType Container)) { throw 'Missing tools' }
+dotnet run --file tools/Tang20kDetection.cs -c Release -- --detect 'FactoryAIOT Pro'
+```
 
 ## While the board is busy
 
@@ -55,7 +67,7 @@ an onboard debugger speaks FTDI MPSSE. Stop if its protocol is unsupported.
    Save the current design, configuration sources and recovery instructions.
    JTAG discovery can change TAP state. Require a known-good, board-specific
    bitstream and constraints before any SRAM test.
-2. Record the commit, native libusb version, probe identity, driver, channel,
+2. Record the commit, backend and library version, probe identity, driver, channel,
    board revision, supply configuration and starting clock. Start with
    `detect` on the verified adapter, using `--board`, `--ftdi-serial`,
    `--ftdi-channel`, `--freq 1000000` and `--json`. Omit flash probing.
