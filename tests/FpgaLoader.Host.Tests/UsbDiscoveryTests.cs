@@ -23,6 +23,11 @@ public sealed class UsbDiscoveryTests
         }
         Assert.Equal(matches[0].Id, UsbDiscovery.Match([matches[0]], 0, 0, null, null));
         Assert.Null(UsbDiscovery.Match([], 0, 0, null, null));
+        // An overlay can omit the generic profile or replace its backend.
+        var profile = matches.Single(c => c.Id == "ft2232");
+        Assert.Null(UsbDiscovery.Match([], 0x0403, 0x6010, "SIPEED", "JTAG Debugger"));
+        Assert.Null(UsbDiscovery.Match([profile with { DriverKind = "other" }],
+            0x0403, 0x6010, "SIPEED", "JTAG Debugger"));
     }
 
     [Fact]
@@ -56,6 +61,7 @@ public sealed class UsbDiscoveryTests
         Assert.True(UsbDiscovery.IsAmbiguous([1, 2], "A", _ => "A"));
         Assert.True(UsbDiscovery.IsAmbiguous([1, 2], "A", n => n == 1 ? null : "A"));
         Assert.True(UsbDiscovery.IsAmbiguous([1, 2], null, _ => throw new InvalidOperationException()));
+        Assert.False(UsbDiscovery.IsAmbiguous([1], "A", _ => throw new InvalidOperationException()));
         List<nint> devices = [1, 2];
         Assert.False(UsbDiscovery.IsAmbiguous(devices, "A", n => n == 1 ? "a" : "A"));
         Assert.Equal((nint)2, Assert.Single(devices));
@@ -65,6 +71,7 @@ public sealed class UsbDiscoveryTests
     public void SuiteSearchUsesKnownLayoutsOnly()
     {
         Assert.Empty(UsbDiscovery.SuiteLibraries("relative"));
+        Assert.Empty(UsbDiscovery.SuiteLibraries(""));
         Assert.Empty(UsbDiscovery.SuiteLibraries(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())));
         var root = Directory.CreateTempSubdirectory("fpl-usb-");
         try
@@ -78,6 +85,9 @@ public sealed class UsbDiscoveryTests
                 return file;
             }
             string direct = Fixture("");
+            string relative = Path.GetRelativePath(Environment.CurrentDirectory, root.FullName);
+            if (!Path.IsPathFullyQualified(relative))
+                Assert.Empty(UsbDiscovery.SuiteLibraries(relative));
             string older = Fixture("oss-cad-suite-20250101");
             string newer = Fixture("oss-cad-suite-20261028");
             Fixture("oss-cad-suite-99999999");
