@@ -3,6 +3,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\..\src\FpgaLoader.Transports.Usb\FpgaLoader.Transports.Usb.csproj" />
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>

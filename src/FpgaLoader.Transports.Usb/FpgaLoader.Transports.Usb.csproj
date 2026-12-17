@@ -4,6 +4,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="FpgaLoader.Host.Tests" />
     <ProjectReference Include="..\FpgaLoader.Abstractions\FpgaLoader.Abstractions.csproj" />
     <ProjectReference Include="..\FpgaLoader.Catalog\FpgaLoader.Catalog.csproj" />
     <ProjectReference Include="..\FpgaLoader.Jtag\FpgaLoader.Jtag.csproj" />

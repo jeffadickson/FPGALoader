@@ -163,3 +163,38 @@ ceiling, including before integer reporting. A ceiling below 458 Hz at the
 60 MHz source or below 92 Hz at the divided 12 MHz source shall be rejected
 before programming the adapter. A 16-bit divisor shall never saturate silently.
 <<<
+
+[REQUIREMENT]
+UID: FPL-016
+STATUS: Draft
+TITLE: USB adapter identification with shared identifiers
+STATEMENT: >>>
+USB discovery shall retain devices with ambiguous catalog matches and leave
+the cable ID unset unless descriptors resolve the ambiguity. For 0403:6010
+with manufacturer SIPEED and product JTAG Debugger the available ft2232
+MPSSE profile shall be selected regardless of catalog order. A cable match
+shall not be used to infer the attached board or FPGA.
+<<<
+
+[REQUIREMENT]
+UID: FPL-017
+STATUS: Draft
+TITLE: Bounded USB text and unique adapter selection
+STATEMENT: >>>
+Discovery and open shall decode printable ASCII only up to the first NUL
+within the returned descriptor length, preserving case and spaces. Invalid
+lengths, empty prefixes and invalid prefix bytes shall yield no identifier.
+When serial filtering cannot disambiguate candidates, the host shall reject
+the operation before claiming an interface and request bus and address.
+<<<
+
+[REQUIREMENT]
+UID: FPL-018
+STATUS: Draft
+TITLE: Windows libusb discovery
+STATEMENT: >>>
+The Windows USB backend shall prefer normal native library resolution and
+then check the current user's tools directory for direct and date-versioned
+OSS CAD Suite installations, without modifying PATH or copying binaries.
+If no compatible library loads, the host shall provide remediation guidance.
+<<<

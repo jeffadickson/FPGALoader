@@ -29,7 +29,7 @@ internal sealed class CommandRegistryBuilder(
 
         Registry.Register(new DelegateCommand<UsbScanRequest, UsbDeviceInfo[]>(
             authPolicy,
-            new("usb.scan", "usb", "Scan local USB buses for recognized FPGA programmer cables.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-008"]),
+            new("usb.scan", "usb", "Scan local USB buses for recognized FPGA programmer cables.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-008", "FPL-016", "FPL-017", "FPL-018"]),
             resolver.ScanUsbAsync));
 
         Registry.Register(new DelegateCommand<AdapterConnectionOptions, DoctorReport>(

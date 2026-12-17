@@ -11,18 +11,26 @@ namespace FpgaLoader.Transports.Usb;
 
 internal static class NativeLibResolver
 {
-    private static int initialized;
-
-    public static void EnsureRegistered()
+    // The type initializer serializes concurrent first use by USB and HID.
+    static NativeLibResolver()
     {
-        if (Interlocked.CompareExchange(ref initialized, 1, 0) != 0)
-            return;
-
         NativeLibrary.SetDllImportResolver(typeof(NativeLibResolver).Assembly, Resolve);
     }
 
+    public static void EnsureRegistered() { }
+
     private static nint Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
     {
+        if (libraryName == "libusb-1.0" && OperatingSystem.IsWindows())
+        {
+            if (NativeLibrary.TryLoad(libraryName, assembly, searchPath, out var standard))
+                return standard;
+            // Use only known installations. Do not alter PATH or search the working tree.
+            foreach (var path in UsbDiscovery.SuiteLibraries(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)))
+                if (NativeLibrary.TryLoad(path, out var installed)) return installed;
+            throw new DllNotFoundException("Install a matching libusb-1.0.dll next to the application or make it available on PATH.");
+        }
         ReadOnlySpan<string> candidates = libraryName switch
         {
             "libusb-1.0" when OperatingSystem.IsLinux() => ["libusb-1.0.so.0", "libusb-1.0.so", "libusb-1.0"],
@@ -221,7 +229,7 @@ public static class UsbDeviceEnumerator
                     mfg,
                     prod,
                     serial,
-                    matches[0].Id));
+                    UsbDiscovery.Match(matches, desc.idVendor, desc.idProduct, mfg, prod)));
             }
             return CommandResult<IReadOnlyList<UsbDeviceInfo>>.Ok(results);
         }
@@ -279,6 +287,22 @@ public static class UsbDeviceEnumerator
                 return CommandResult<IUsbEndpointIo>.Fail(CommandError.Execution("usb_device_not_found",
                     $"No USB device matching {vid:X4}:{pid:X4} was found."));
 
+            // Different physical devices may expose the same serial prefix. Resolve
+            // all candidates before claiming an interface, then recheck at open.
+            static string? ProbeSerial(nint dev)
+            {
+                if (LibUsbNative.Open(dev, out var probe) != 0) return null;
+                try
+                {
+                    return LibUsbNative.GetDeviceDescriptor(dev, out var descriptor) == 0
+                        ? ReadString(probe, descriptor.iSerialNumber) : null;
+                }
+                finally { LibUsbNative.Close(probe); }
+            }
+            if (UsbDiscovery.IsAmbiguous(candidates, serial, ProbeSerial))
+                return CommandResult<IUsbEndpointIo>.Fail(CommandError.Validation("ambiguous_usb_device",
+                    $"Multiple possible devices match {vid:X4}:{pid:X4}. Specify --bus and --dev."));
+
             foreach (nint dev in candidates)
             {
                 if (LibUsbNative.Open(dev, out nint handle) != 0)
@@ -292,12 +316,6 @@ public static class UsbDeviceEnumerator
                         LibUsbNative.Close(handle);
                         continue;
                     }
-                }
-                else if (candidates.Count > 1)
-                {
-                    LibUsbNative.Close(handle);
-                    return CommandResult<IUsbEndpointIo>.Fail(CommandError.Validation("ambiguous_usb_device",
-                        $"Multiple devices match {vid:X4}:{pid:X4}; supply --ftdi-serial or --busdev-num."));
                 }
 
                 int claimRc = LibUsbNative.ClaimInterface(handle, interfaceNumber);
@@ -335,7 +353,7 @@ public static class UsbDeviceEnumerator
         if (index == 0) return null;
         byte* buf = stackalloc byte[256];
         int len = LibUsbNative.GetStringDescriptorAscii(handle, index, buf, 256);
-        return len > 0 ? Encoding.ASCII.GetString(buf, len) : null;
+        return UsbDiscovery.Decode(new ReadOnlySpan<byte>(buf, 256), len);
     }
 }
 
