@@ -298,7 +298,9 @@ public sealed class McpAndCliSurfaceTests : IDisposable
             "{}",
             JsonSerializer.Serialize(new { command = "nonexistent.op" }),
             JsonSerializer.Serialize(new { command = "catalog.list", kind = (string?)null }),
-            JsonSerializer.Serialize(new { command = "chain.detect" }), // omitted connection
+            // Exercise omitted connection defaults offline. A default chain.detect opens real hardware.
+            JsonSerializer.Serialize(new { command = "plan.compile", operation = "chain.detect" }),
+            JsonSerializer.Serialize(new { command = "chain.detect", connection = new { simulate = true } }),
         })
         {
             var outWriter = new StringWriter();
@@ -308,7 +310,7 @@ public sealed class McpAndCliSurfaceTests : IDisposable
             if (raw.Contains("catalog.list"))
                 Assert.Equal(0, rc);
             else if (raw.Contains("chain.detect"))
-                Assert.True(rc is 0 or 1); // Should not throw NRE
+                Assert.Equal(0, rc);
             else
                 Assert.Equal(1, rc);
         }

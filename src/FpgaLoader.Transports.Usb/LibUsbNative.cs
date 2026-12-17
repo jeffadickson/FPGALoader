@@ -172,15 +172,21 @@ internal static partial class HidApiNative
 }
 
 /// <summary>
-/// Discovers USB programmers matching <see cref="HardwareCatalog"/> via <c>libusb-1.0</c> and opens
+/// Discovers USB programmers matching <see cref="HardwareCatalog"/> and opens
 /// <see cref="IUsbEndpointIo"/> handles (FPL-008).
 /// </summary>
 public static class UsbDeviceEnumerator
 {
-    /// <summary>Scans local USB buses via <c>libusb-1.0</c> without opening exclusive driver interfaces.</summary>
-    public static unsafe CommandResult<IReadOnlyList<UsbDeviceInfo>> ScanUsb(HardwareCatalog? catalog = null)
+    /// <summary>Lists recognized probes using the host USB backend policy.</summary>
+    public static CommandResult<IReadOnlyList<UsbDeviceInfo>> ScanUsb(HardwareCatalog? catalog = null)
     {
         catalog ??= HardwareCatalog.Default;
+        return UsbBackend.Select(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("FPGALOADER_USB_BACKEND"),
+            () => WindowsUsb.Scan(catalog), () => ScanLibUsb(catalog));
+    }
+
+    private static unsafe CommandResult<IReadOnlyList<UsbDeviceInfo>> ScanLibUsb(HardwareCatalog catalog)
+    {
         nint ctx = 0;
         nint* list = null;
         try
@@ -229,7 +235,7 @@ public static class UsbDeviceEnumerator
                     mfg,
                     prod,
                     serial,
-                    UsbDiscovery.Match(matches, desc.idVendor, desc.idProduct, mfg, prod)));
+                    UsbDiscovery.Match(matches, desc.idVendor, desc.idProduct, mfg, prod)) { Backend = "libusb" });
             }
             return CommandResult<IReadOnlyList<UsbDeviceInfo>>.Ok(results);
         }
@@ -247,14 +253,20 @@ public static class UsbDeviceEnumerator
         }
     }
 
-    /// <summary>Opens a <c>libusb-1.0</c> device handle for the specified VID/PID and optional serial/bus/address filters.</summary>
-    public static unsafe CommandResult<IUsbEndpointIo> OpenUsbDevice(
+    /// <summary>Opens the selected interface once. Backend selection ends before device transfers.</summary>
+    public static CommandResult<IUsbEndpointIo> OpenUsbDevice(
         ushort vid,
         ushort pid,
         int interfaceNumber,
         string? serial = null,
         byte? busNumber = null,
-        byte? deviceAddress = null)
+        byte? deviceAddress = null) =>
+        UsbBackend.Select(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("FPGALOADER_USB_BACKEND"),
+            () => WindowsUsb.Open(vid, pid, interfaceNumber, serial, busNumber, deviceAddress),
+            () => OpenLibUsb(vid, pid, interfaceNumber, serial, busNumber, deviceAddress));
+
+    private static unsafe CommandResult<IUsbEndpointIo> OpenLibUsb(
+        ushort vid, ushort pid, int interfaceNumber, string? serial, byte? busNumber, byte? deviceAddress)
     {
         nint ctx = 0;
         nint* list = null;

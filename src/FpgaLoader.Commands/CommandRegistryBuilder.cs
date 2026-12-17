@@ -29,7 +29,7 @@ internal sealed class CommandRegistryBuilder(
 
         Registry.Register(new DelegateCommand<UsbScanRequest, UsbDeviceInfo[]>(
             authPolicy,
-            new("usb.scan", "usb", "Scan local USB buses for recognized FPGA programmer cables.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-008", "FPL-016", "FPL-017", "FPL-018"]),
+            new("usb.scan", "usb", "Scan local USB buses for recognized FPGA programmer cables.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-008", "FPL-016", "FPL-017", "FPL-018", "FPL-019"]),
             resolver.ScanUsbAsync));
 
         Registry.Register(new DelegateCommand<AdapterConnectionOptions, DoctorReport>(
@@ -49,7 +49,7 @@ internal sealed class CommandRegistryBuilder(
 
         Registry.Register(new DelegateCommand<DetectRequest, DetectResponse>(
             authPolicy,
-            new("chain.detect", "chain", "Detect JTAG TAP IDCODEs and optionally probe attached SPI flash.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-005", "FPL-007"]),
+            new("chain.detect", "chain", "Detect JTAG TAP IDCODEs and optionally probe attached SPI flash.", AuthorizationTier.ReadOnly, "Read-only.", ["FPL-005", "FPL-007", "FPL-019", "FPL-020"]),
             devices.DetectAsync));
 
         Registry.Register(new DelegateCommand<SramLoadRequest, SramLoadReceipt>(

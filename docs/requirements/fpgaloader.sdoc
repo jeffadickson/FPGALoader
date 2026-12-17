@@ -80,7 +80,8 @@ UID: FPL-008
 STATUS: Draft
 TITLE: Pluggable unified USB, legacy FTDI, network, and simulated transports
 STATEMENT: >>>
-The transport layer shall provide a primary libusb-1.0/hidapi substrate, an
+The transport layer shall provide native WinUSB on Windows, portable
+libusb-1.0 and hidapi support, an
 optional libftdi parity backend, async TCP XVC and Remote Bitbang transports,
 and a deterministic fault-injectable simulated transport behind shared contracts.
 <<<
@@ -193,8 +194,34 @@ UID: FPL-018
 STATUS: Draft
 TITLE: Windows libusb discovery
 STATEMENT: >>>
-The Windows USB backend shall prefer normal native library resolution and
+When selected, the Windows libusb backend shall prefer normal native library resolution and
 then check the current user's tools directory for direct and date-versioned
 OSS CAD Suite installations, without modifying PATH or copying binaries.
 If no compatible library loads, the host shall provide remediation guidance.
+<<<
+
+[REQUIREMENT]
+UID: FPL-019
+STATUS: Draft
+TITLE: Windows USB selection and identity
+STATEMENT: >>>
+The default Windows host shall first discover registered WinUSB interfaces
+using system libraries. It shall fall back to libusb on native discovery
+unavailability before transfer, never on ambiguous selection or serial mismatch.
+Non-Windows hosts shall default to libusb. Explicit backend selection shall
+be honored or rejected without substitution. Scans shall label the backend.
+Native Windows location filters shall use the physical hub and port.
+<<<
+
+[REQUIREMENT]
+UID: FPL-020
+STATUS: Draft
+TITLE: Native WinUSB endpoint lifetime and transfer semantics
+STATEMENT: >>>
+The selected interface shall remain owned until session disposal. WinUSB
+shall preserve control fields and bulk endpoint direction, apply timeouts,
+reject invalid completion lengths and short writes, accept short reads and
+release the interface before its file. No transfer failure shall trigger
+replay on another backend. Verification of detection shall not require
+programming or probing flash.
 <<<

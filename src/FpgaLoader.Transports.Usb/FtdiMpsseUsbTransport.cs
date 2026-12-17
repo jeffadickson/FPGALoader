@@ -158,7 +158,7 @@ public static class FtdiMpsseCodec
 }
 
 /// <summary>
-/// FTDI MPSSE batched JTAG transport running directly over <see cref="IUsbEndpointIo"/> / <c>libusb-1.0</c>.
+/// FTDI MPSSE batched JTAG transport over the selected WinUSB or libusb <see cref="IUsbEndpointIo"/>.
 /// </summary>
 public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
 {
@@ -188,7 +188,7 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
         this.epOut = epOut ?? (byte)(0x02 + (clampedCh - 1) * 2);
         Capabilities = new AdapterCapabilities(
             AdapterName: adapterName,
-            TransportKind: "libusb-mpsse",
+            TransportKind: usb is WinUsbIo ? "winusb-mpsse" : "libusb-mpsse",
             SupportsJtag: true,
             SupportsDirectSpi: true,
             SupportsDfu: false,
@@ -376,7 +376,7 @@ public sealed class FtdiMpsseSpiTransport : ISpiTransport
         this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
         this.epIn = epIn;
         this.epOut = epOut;
-        Capabilities = new AdapterCapabilities(adapterName, "libusb-mpsse-spi", false, true, false, true, 1_000, 30_000_000, QualificationLevel.ModelVerified);
+        Capabilities = new AdapterCapabilities(adapterName, usb is WinUsbIo ? "winusb-mpsse-spi" : "libusb-mpsse-spi", false, true, false, true, 1_000, 30_000_000, QualificationLevel.ModelVerified);
     }
 
     /// <inheritdoc />

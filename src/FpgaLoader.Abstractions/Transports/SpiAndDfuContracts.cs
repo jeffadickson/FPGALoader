@@ -59,4 +59,8 @@ public sealed record UsbDeviceInfo(
     string? Manufacturer,
     string? Product,
     string? SerialNumber,
-    string? MatchedCableId);
+    string? MatchedCableId)
+{
+    /// <summary>Discovery backend. WinUSB location fields denote Windows hub and port.</summary>
+    public string Backend { get; init; } = "simulated";
+}
