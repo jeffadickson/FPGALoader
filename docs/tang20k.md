@@ -1,5 +1,31 @@
 # Tang 20K bench handoff
 
+## Sipeed 20K Base detection
+
+On 2026-12-17 the SIPEED JTAG Debugger enumerated as 0403:6010 with
+serial `FactoryAIOT Pro`. Channel A used WinUSB. Channel B was the serial
+interface and was left alone. The serial may be shared by another probe.
+The scan and open paths both stop at the first NUL. Preserve the spaces
+and case when selecting an adapter.
+
+After the owner releases the board for detection, run these commands from
+the checkout root with a Release build. Check the scan before running detect.
+If multiple devices share the serial, add `--bus` and `--dev` with their
+current values. Do not reuse an old USB address after reconnecting.
+
+```powershell
+$d = 'src/FpgaLoader.Cli/bin/Release/net11.0'
+if (!(Test-Path -LiteralPath $d -PathType Container)) { throw 'Build Release first' }
+$cli = Join-Path $d 'fpgaloader.dll'
+dotnet $cli usb scan --json
+dotnet $cli detect --cable ft2232 --ftdi-channel A --freq 1000000 --ftdi-serial 'FactoryAIOT Pro' --json
+```
+
+All three detections returned one TAP at index 0, IDCODE 0x0000081B,
+no BYPASS, and catalog match gw2a-18c. This checks JTAG identification
+only. No flash probe, memory programming, erase or design verification
+was performed. See [verification evidence](evidence/usb-discovery.md).
+
 ## While the board is busy
 
 Leave the board with its current owner. Do not enumerate USB, start a programmer,

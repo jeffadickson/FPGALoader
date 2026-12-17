@@ -46,6 +46,16 @@
 
 ## Offline preflight and ownership
 
+The USB backend uses the .NET [native library resolver](https://learn.microsoft.com/en-us/dotnet/standard/native-interop/native-library-loading)
+and existing [libusb string descriptor API](https://libusb.sourceforge.io/api-1.0/group__libusb__desc.html).
+UsbDiscovery isolates descriptor decoding, catalog matching and the Windows
+OSS CAD Suite fallback from native calls. Only the returned ASCII prefix
+before NUL is used. Nonprintable prefixes and invalid lengths yield null.
+Serial comparison is ordinal. When several locations match, the backend
+keeps unreadable serials as possible matches and refuses an ambiguous claim.
+Bus and device address filters run before serial matching. No catalog row
+order is used to resolve a shared VID/PID.
+
 ProgrammerService wires CommandRegistryBuilder to EndpointResolver,
 ProgrammingPlanCompiler, AdapterSessionFactory, DeviceDiscoveryHandler,
 SramProgrammingHandler and FlashProgrammingHandler. ProgrammerFiles owns

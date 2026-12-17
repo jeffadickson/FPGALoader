@@ -26,6 +26,20 @@ For an existing checkout missing RailwayForge or LogForge, run
 The SDK pin is in `global.json`. Physical FTDI operation also requires a
 matching native libusb-1.0 installation and an accessible USB interface.
 
+On Windows the normal DLL search runs first. If it fails, FPGALoader checks
+`%USERPROFILE%\tools\oss-cad-suite\lib\libusb-1.0.dll`, then dated copies under
+`%USERPROFILE%\tools\oss-cad-suite-YYYYMMDD\oss-cad-suite\lib`, newest first.
+Use trusted installations matching the process architecture. The loader does
+not install drivers, copy DLLs or edit PATH. Without OSS CAD Suite, place a
+compatible libusb next to the application or on PATH. Linux and macOS retain
+their existing lookup rules.
+
+Use `usb scan --json` to identify adapters. A shared VID/PID can match several
+cables. An unresolved cable ID is left unset. The SIPEED JTAG Debugger on
+0403:6010 selects the generic `ft2232` profile. Its product string identifies
+the probe, not the attached FPGA. See [Tang 20K detection](docs/tang20k.md)
+for the serial-selected IDCODE check and limits of the physical test.
+
 Automation clients should check `dryRun` before treating a receipt as
 execution evidence. Previews return zero actual counts, separate
 `plannedBytes` or `plannedOperations`, and no measured geometry, ID or
