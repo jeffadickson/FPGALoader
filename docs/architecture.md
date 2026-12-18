@@ -24,12 +24,12 @@
          +---------------+---------------+---------------+---------------+
          |               |               |               |               |
    Transports.Usb   FtdiLegacy    Transports.Network   Transports.Linux  Transports.Simulated
-  (WinUSB/libusb/HID) (libftdi)     (XVC, RBB)         (gpiod, spidev)  (Behavioral + Faults)
+  (Native/libusb/HID) (libftdi)     (XVC, RBB)         (gpiod, spidev)  (Behavioral + Faults)
 ```
 
 ## 2. Transport Substrate Strategy
 
-- **USB transport** uses source-generated interop for WinUSB and libusb behind `IUsbEndpointIo`. HID uses its own report contract. Protocol encoders remain independent of native handles.
+- **USB transport** uses source-generated interop for WinUSB, usbfs, IOKit and libusb behind `IUsbEndpointIo`. HID uses its own report contract. Protocol encoders remain independent of native handles.
 - **Optional Legacy Backend (`FpgaLoader.Transports.FtdiLegacy`)**: Wraps `libftdi` behind the same `IBatchedJtagTransport` contract for A/B differential trace parity on existing FTDI setups.
 - **Network Transports (`FpgaLoader.Transports.Network`)**: Pure managed async TCP `XvcClientTransport`, `XvcServerHost`, and `RemoteBitbangTransport`.
 - **Simulation Transport (`FpgaLoader.Transports.Simulated`)**: Stateful multi-TAP IEEE 1149.1 behavioral model and JESD216 SFDP SPI flash model with fault injection for `OutcomeUnknown` testing.
@@ -100,3 +100,30 @@ Regenerate the [board table](support-matrix.md) from the solution root with
 `dotnet run --file tools/SupportMatrix.cs -c Release`. Check the exit code
 and compare stdout before replacing the table. The tool uses a read-only
 host and plan.compile exclusively. No adapter discovery is performed.
+
+### USB driver injection (FPL-021 through FPL-023)
+
+Pass an implementation of `IUsbBackend` to `new ProgrammerService(usbBackend: driver)`.
+The same instance handles catalog discovery, JTAG acquisition and USB DFU
+acquisition. Register the service once per host. An injected driver bypasses
+environment selection. HID and libftdi have separate contracts.
+
+Each platform **Adapter** implements Scan and Open. The host chooses one
+**Strategy** at construction. The optional **Decorator**
+`UsbBackends.WithFallback(driver, alternate)` handles only known discovery
+unavailability. Return `UsbBackends.Unavailable` only before claiming a
+device. The caller owns the returned IUsbEndpointIo. Implement BackendId
+for accurate transport diagnostics. Serialize close with transfers and
+support independent devices. Synchronous Unix calls observe cancellation
+before entering the OS and rely on transfer timeouts while blocked.
+
+Linux uses [kernel usbfs requests](https://github.com/torvalds/linux/blob/master/include/uapi/linux/usbdevice_fs.h)
+on x86, x64, ARM and ARM64. Grant read/write access to the device node
+and ensure the chosen interface is free. Location is busnum/devnum.
+macOS uses [IOKit USB interfaces](https://github.com/apple-oss-distributions/IOUSBFamily/blob/main/IOUSBFamily/Headers/IOUSBLib.h)
+and CoreFoundation. Bus is the high byte of locationID and address is
+USB Address. Re-scan after changing backends or reconnecting a probe.
+The native drivers use system APIs through .NET interop to avoid shipping
+another USB library. A managed libusb wrapper would still require libusb,
+already available here as the compatibility path. See [verification and
+limitations](evidence/native-usb.md).

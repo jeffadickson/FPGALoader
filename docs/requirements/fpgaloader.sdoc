@@ -80,7 +80,7 @@ UID: FPL-008
 STATUS: Draft
 TITLE: Pluggable unified USB, legacy FTDI, network, and simulated transports
 STATEMENT: >>>
-The transport layer shall provide native WinUSB on Windows, portable
+The transport layer shall provide native WinUSB, Linux usbfs, macOS IOKit, portable
 libusb-1.0 and hidapi support, an
 optional libftdi parity backend, async TCP XVC and Remote Bitbang transports,
 and a deterministic fault-injectable simulated transport behind shared contracts.
@@ -208,7 +208,7 @@ STATEMENT: >>>
 The default Windows host shall first discover registered WinUSB interfaces
 using system libraries. It shall fall back to libusb on native discovery
 unavailability before transfer, never on ambiguous selection or serial mismatch.
-Non-Windows hosts shall default to libusb. Explicit backend selection shall
+Explicit backend selection shall
 be honored or rejected without substitution. Scans shall label the backend.
 Native Windows location filters shall use the physical hub and port.
 <<<
@@ -224,4 +224,39 @@ reject invalid completion lengths and short writes, accept short reads and
 release the interface before its file. No transfer failure shall trigger
 replay on another backend. Verification of detection shall not require
 programming or probing flash.
+<<<
+
+[REQUIREMENT]
+UID: FPL-021
+STATUS: Draft
+TITLE: Replaceable USB driver
+STATEMENT: >>>
+The host shall route USB scan, JTAG and USB DFU acquisition through one
+injectable IUsbBackend. An explicit driver shall override host selection.
+Auto mode shall prefer the platform driver and allow libusb only on known
+discovery unavailability. Selection errors, unknown outcomes and endpoint
+transfers shall never initiate fallback. Each opened endpoint shall identify
+its driver and release its resources on disposal.
+<<<
+
+[REQUIREMENT]
+UID: FPL-022
+STATUS: Draft
+TITLE: Linux native USB
+STATEMENT: >>>
+Linux shall default to usbfs, enumerate physical devices using sysfs,
+filter by interface, serial and location, check USB descriptor identity,
+claim without detaching another driver, and support timed control and bulk
+requests. Explicit usbfs selection shall prohibit substitution.
+<<<
+
+[REQUIREMENT]
+UID: FPL-023
+STATUS: Draft
+TITLE: macOS native USB
+STATEMENT: >>>
+macOS shall default to IOKit, discover USB interfaces, select by identity
+and location, reopen by registry ID without seizing the device, translate
+bulk endpoint direction and number to pipe references and support timed
+control and bulk transfers. Explicit iokit selection shall prohibit substitution.
 <<<

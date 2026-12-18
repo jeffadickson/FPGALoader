@@ -9,6 +9,7 @@ namespace FpgaLoader.Transports.Usb;
 /// <summary>Owns a single WinUSB interface and its overlapped file, in that release order.</summary>
 internal sealed unsafe partial class WinUsbIo : IUsbEndpointIo, IDisposable
 {
+    public string BackendId => "winusb";
     private readonly SafeFileHandle file;
     private nint handle;
     private readonly Lock gate = new();

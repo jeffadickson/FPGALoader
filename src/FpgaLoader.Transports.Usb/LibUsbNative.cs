@@ -171,21 +171,11 @@ internal static partial class HidApiNative
     internal static unsafe partial int ReadTimeout(nint dev, byte* data, nuint length, int milliseconds);
 }
 
-/// <summary>
-/// Discovers USB programmers matching <see cref="HardwareCatalog"/> and opens
-/// <see cref="IUsbEndpointIo"/> handles (FPL-008).
-/// </summary>
-public static class UsbDeviceEnumerator
+/// <summary>Portable Adapter for libusb. The endpoint owns the claimed interface and context.</summary>
+internal sealed class LibUsbBackend : IUsbBackend
 {
-    /// <summary>Lists recognized probes using the host USB backend policy.</summary>
-    public static CommandResult<IReadOnlyList<UsbDeviceInfo>> ScanUsb(HardwareCatalog? catalog = null)
-    {
-        catalog ??= HardwareCatalog.Default;
-        return UsbBackend.Select(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("FPGALOADER_USB_BACKEND"),
-            () => WindowsUsb.Scan(catalog), () => ScanLibUsb(catalog));
-    }
-
-    private static unsafe CommandResult<IReadOnlyList<UsbDeviceInfo>> ScanLibUsb(HardwareCatalog catalog)
+    public string Id => "libusb";
+    public unsafe CommandResult<IReadOnlyList<UsbDeviceInfo>> Scan(HardwareCatalog catalog)
     {
         nint ctx = 0;
         nint* list = null;
@@ -253,17 +243,9 @@ public static class UsbDeviceEnumerator
         }
     }
 
-    /// <summary>Opens the selected interface once. Backend selection ends before device transfers.</summary>
-    public static CommandResult<IUsbEndpointIo> OpenUsbDevice(
-        ushort vid,
-        ushort pid,
-        int interfaceNumber,
-        string? serial = null,
-        byte? busNumber = null,
-        byte? deviceAddress = null) =>
-        UsbBackend.Select(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable("FPGALOADER_USB_BACKEND"),
-            () => WindowsUsb.Open(vid, pid, interfaceNumber, serial, busNumber, deviceAddress),
-            () => OpenLibUsb(vid, pid, interfaceNumber, serial, busNumber, deviceAddress));
+    public CommandResult<IUsbEndpointIo> Open(UsbOpenRequest request) =>
+        OpenLibUsb(request.VendorId, request.ProductId, request.InterfaceNumber, request.Serial,
+            request.BusNumber, request.DeviceAddress);
 
     private static unsafe CommandResult<IUsbEndpointIo> OpenLibUsb(
         ushort vid, ushort pid, int interfaceNumber, string? serial, byte? busNumber, byte? deviceAddress)
@@ -371,6 +353,7 @@ public static class UsbDeviceEnumerator
 
 internal sealed class LibUsbEndpointIo : IUsbEndpointIo
 {
+    public string BackendId => "libusb";
     private nint ctx;
     private nint handle;
     private readonly int interfaceNumber;

@@ -11,7 +11,7 @@ using RailwayForge;
 namespace FpgaLoader.Commands;
 
 /// <summary>Resolves catalog metadata and canonical adapter identities without opening a session.</summary>
-internal sealed class EndpointResolver(ProgrammerFiles files, string? workspaceRoot, string? trustedCatalogOverlayPath)
+internal sealed class EndpointResolver(IUsbBackend backend, ProgrammerFiles files, string? workspaceRoot, string? trustedCatalogOverlayPath)
 {
     private const int MaxCatalogOverlayBytes = 8 * 1024 * 1024;
     private async Task<CommandResult<HardwareCatalog>> LoadCatalogAsync(string? overlayPath, CancellationToken ct)
@@ -87,7 +87,7 @@ internal sealed class EndpointResolver(ProgrammerFiles files, string? workspaceR
                     new UsbDeviceInfo(0x0403, 0x6010, 1, 2, "FTDI", "Simulated Dual RS232-HS", "SIM0001", "ft2232")
                 ]);
             }
-            return UsbDeviceEnumerator.ScanUsb(cat).Map(list => list.ToArray());
+            return backend.Scan(cat).Map(list => list.ToArray());
         });
 
     internal async Task<CommandResult<ResolvedEndpoint>> ResolveEndpointAsync(AdapterConnectionOptions conn, CancellationToken ct)

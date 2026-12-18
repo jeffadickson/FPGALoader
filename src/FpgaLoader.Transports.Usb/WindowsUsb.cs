@@ -7,34 +7,26 @@ using Microsoft.Win32;
 
 namespace FpgaLoader.Transports.Usb;
 
-/// <summary>Only discovery unavailability can trigger fallback. Never replay an operation.</summary>
-internal static class UsbBackend
+/// <summary>Find enabled paths using the device's registered GUID rather than assuming a vendor GUID.</summary>
+internal sealed unsafe partial class WindowsUsb : IUsbBackend
 {
-    internal static CommandResult<T> Select<T>(bool windows, string? preference,
-        Func<CommandResult<T>> native, Func<CommandResult<T>> portable)
+    public string Id => "winusb";
+
+    public CommandResult<IReadOnlyList<UsbDeviceInfo>> Scan(HardwareCatalog catalog) =>
+        Discover(() => ScanNative(catalog));
+
+    public CommandResult<IUsbEndpointIo> Open(UsbOpenRequest request) =>
+        Discover(() => OpenNative(request.VendorId, request.ProductId, request.InterfaceNumber,
+            request.Serial, request.BusNumber, request.DeviceAddress));
+
+    private static CommandResult<T> Discover<T>(Func<CommandResult<T>> operation)
     {
-        string mode = preference?.Trim().ToLowerInvariant() ?? "";
-        if (mode is not ("" or "auto" or "libusb" or "winusb"))
-            return CommandResult<T>.Fail(CommandError.Validation("usb_backend", "Expected auto, winusb or libusb."));
-        if (mode == "libusb" || (!windows && mode != "winusb")) return portable();
-        if (!windows) return CommandResult<T>.Fail(CommandError.Validation("usb_backend", "WinUSB requires Windows."));
-        CommandResult<T> result;
-        try { result = native(); }
+        try { return operation(); }
         catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or IOException or UnauthorizedAccessException)
         {
-            result = CommandResult<T>.Fail(CommandError.Execution("winusb_unavailable", ex.Message));
+            return CommandResult<T>.Fail(CommandError.Execution(UsbBackends.Unavailable, ex.Message));
         }
-        if (mode == "winusb" || result.Error?.Code != "winusb_unavailable") return result;
-        var fallback = portable();
-        return fallback.Error?.Code == "libusb_missing"
-            ? CommandResult<T>.Fail(CommandError.Execution("usb_unavailable", $"{result.Error.Message} {fallback.Error.Message}"))
-            : fallback;
     }
-}
-
-/// <summary>Find enabled paths using the device's registered GUID rather than assuming a vendor GUID.</summary>
-internal static unsafe partial class WindowsUsb
-{
     private const uint PresentService = 0x102; // CM_GETIDLIST_FILTER_SERVICE | CM_GETIDLIST_FILTER_PRESENT
     [LibraryImport("cfgmgr32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint CM_Get_Device_ID_List_SizeW(out uint length, string service, uint flags);
@@ -105,9 +97,9 @@ internal static unsafe partial class WindowsUsb
         return probes;
     }
 
-    private static CommandError Missing() => CommandError.Execution("winusb_unavailable", "No matching WinUSB interface was registered.");
+    private static CommandError Missing() => CommandError.Execution(UsbBackends.Unavailable, "No matching WinUSB interface was registered.");
 
-    internal static CommandResult<IReadOnlyList<UsbDeviceInfo>> Scan(HardwareCatalog catalog)
+    private static CommandResult<IReadOnlyList<UsbDeviceInfo>> ScanNative(HardwareCatalog catalog)
     {
         var items = new List<UsbDeviceInfo>();
         foreach (var probe in Find((v, p) => catalog.FindCablesByUsbId(v, p).Count != 0)
@@ -128,7 +120,7 @@ internal static unsafe partial class WindowsUsb
             : CommandResult<IReadOnlyList<UsbDeviceInfo>>.Ok(items);
     }
 
-    internal static CommandResult<IUsbEndpointIo> Open(ushort vid, ushort pid, int number, string? serial, byte? hub, byte? port)
+    private static CommandResult<IUsbEndpointIo> OpenNative(ushort vid, ushort pid, int number, string? serial, byte? hub, byte? port)
     {
         var probes = Find((v, p) => v == vid && p == pid).Where(x => x.Interface == number).ToList();
         if (probes.Count == 0) return CommandResult<IUsbEndpointIo>.Fail(Missing());

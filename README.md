@@ -9,7 +9,7 @@ Clean-room **.NET 11 / C# 15** universal FPGA programmer inspired by [`trabucayr
 - `FpgaLoader.Formats` — bounded, zero-hardware streaming/span parsers (`.bin`/`.rbf`, Xilinx `.bit`, Gowin `.fs`, Intel `.hex`/`.mcs`, Lattice `.bit`, Altera `.pof`, `.svf`, `.bsd`, plus bounded `.gz` decompression).
 - `FpgaLoader.Jtag` — 16-state IEEE 1149.1 TAP FSM, `JtagBatchBuilder`, multi-TAP chain discovery and selected-TAP BYPASS routing (`--index-chain`, `--misc-device`), SVF executor, and version-1 JSONL tracer with SHA-256 bulk digests.
 - `FpgaLoader.Memory` — JEDEC `0x9F` + JESD216 SFDP auto-geometry `SpiFlashEngine`, CFI `BpiFlashEngine`, sector-aligned erase/write/verify planner, `OutcomeUnknown` recovery reporting, and SHA-256 verified `BridgeBitstreamStore`.
-- `FpgaLoader.Transports.*` — native Windows WinUSB, portable libusb, HID and optional libftdi. Protocols include FTDI MPSSE/SPI, CH347, CMSIS-DAP, DirtyJTAG, USB DFU 1.1, TCP XVC and OpenOCD Remote Bitbang. Simulated transports support deterministic fault injection.
+- `FpgaLoader.Transports.*` — WinUSB, usbfs, IOKit, portable libusb, HID and optional libftdi. Protocols include FTDI MPSSE/SPI, CH347, CMSIS-DAP, DirtyJTAG, USB DFU 1.1, TCP XVC and OpenOCD Remote Bitbang. Simulated transports support deterministic fault injection.
 - `FpgaLoader.Devices` — capability-composed drivers across Gowin, Xilinx/AMD, Lattice, Intel/Altera, Efinix, Anlogic, Cologne Chip, and QuickLogic, each tagged with an explicit `QualificationLevel`.
 - `FpgaLoader.Commands` — shared `ProgrammerService` implementing two-phase `Validate -> Authorize -> CompilePlan -> AcquireAdapter -> Execute -> Reconcile`, instrumented with zero-overhead `LogForge.StaticLogger` telemetry (`Log.Stage`, non-boxing `LogField`s, optional NDJSON file / TCP / UDP streaming).
 - `FpgaLoader.Tui` — zero-dependency Truecolor ANSI terminal workbench (`fpgaloader tui`) with Dashboard, searchable 174-board/73-cable/351-part Catalog Browser, Operations & RailwayForge Preflight Plan tab, and live LogForge stream viewer.
@@ -29,12 +29,16 @@ The SDK pin is in `global.json`.
 
 Windows defaults to the system WinUSB API for compatible interfaces. A
 probe with an accessible WinUSB driver and registered interface GUID needs
-no third-party USB DLL. Linux and macOS default to libusb.
+no third-party USB DLL. Linux defaults to usbfs and macOS to IOKit.
+Both are experimental and lack physical verification. See the
+[USB validation record](docs/evidence/native-usb.md).
 
 | FPGALOADER_USB_BACKEND | Behavior |
 |---|---|
-| unset or `auto` | WinUSB first on Windows. Use libusb if native discovery is unavailable or finds no applicable interface |
+| unset or `auto` | Try the host native driver first. Use libusb if native discovery is unavailable or finds no applicable interface |
 | `winusb` | Require native Windows access. Fail if unavailable |
+| `usbfs` | Require Linux sysfs and usbfs access. No kernel driver is detached |
+| `iokit` | Require macOS IOKit access. No interface is seized |
 | `libusb` | Use libusb directly, including on Windows |
 
 This is a host process setting. In PowerShell, set

@@ -14,6 +14,7 @@ namespace FpgaLoader.Commands;
 
 /// <summary>Handles persistent memory operations and dump publication.</summary>
 internal sealed class FlashProgrammingHandler(
+    IUsbBackend backend,
     HostAuthorizationPolicy authPolicy,
     ProgrammingPlanCompiler planner,
     EndpointResolver resolver,
@@ -60,8 +61,8 @@ internal sealed class FlashProgrammingHandler(
                         return CommandResult<FlashWriteReceipt>.Fail(spanErr!);
                     return await AdapterPool.ExecuteExclusiveAsync(ctx.Endpoint.AdapterKey, async token =>
                     {
-                        var usbRes = UsbDeviceEnumerator.OpenUsbDevice(dfuVid, dfuPid, interfaceNumber: 0,
-                            req.Connection.Serial, req.Connection.BusNumber, req.Connection.DeviceAddress);
+                        var usbRes = backend.Open(new(dfuVid, dfuPid, 0,
+                            req.Connection.Serial, req.Connection.BusNumber, req.Connection.DeviceAddress));
                         if (usbRes.IsFailure) return CommandResult<FlashWriteReceipt>.Fail(usbRes.Error!);
                         await using var usbIo = usbRes.Value!;
                         await using var dfu = new UsbDfuTransport(usbIo);

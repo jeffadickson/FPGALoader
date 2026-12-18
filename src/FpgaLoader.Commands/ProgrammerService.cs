@@ -1,5 +1,6 @@
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Transports.Simulated;
+using FpgaLoader.Transports.Usb;
 
 namespace FpgaLoader.Commands;
 
@@ -22,19 +23,23 @@ public sealed class ProgrammerService
         Func<AdapterConnectionOptions, SimulatedSessionContext>? simulatedFactory = null,
         string? workspaceRoot = null,
         bool allowDumpOverwrite = true,
-        string? trustedCatalogOverlayPath = null)
+        string? trustedCatalogOverlayPath = null,
+        IUsbBackend? usbBackend = null)
     {
         var authPolicy = authorizationPolicy ?? HostAuthorizationPolicy.InteractiveCli;
         AdapterPool = adapterPool ?? new AdapterSessionPool();
         string? root = string.IsNullOrWhiteSpace(workspaceRoot) ? null : Path.GetFullPath(workspaceRoot);
         var files = new ProgrammerFiles(root);
-        var resolver = new EndpointResolver(files, root,
+        // Strategy: one host-owned driver serves scan, JTAG and DFU. Injected drivers
+        // override environment selection and never acquire an implicit fallback.
+        var usb = usbBackend ?? UsbBackends.ForHost();
+        var resolver = new EndpointResolver(usb, files, root,
             string.IsNullOrWhiteSpace(trustedCatalogOverlayPath) ? null : Path.GetFullPath(trustedCatalogOverlayPath));
         var planner = new ProgrammingPlanCompiler(resolver, files);
-        var sessions = new AdapterSessionFactory(authPolicy, AdapterPool, simulatedFactory, root, files);
+        var sessions = new AdapterSessionFactory(usb, authPolicy, AdapterPool, simulatedFactory, root, files);
         var devices = new DeviceDiscoveryHandler(authPolicy, resolver, sessions, files, root);
         var sram = new SramProgrammingHandler(authPolicy, planner, sessions);
-        var flash = new FlashProgrammingHandler(authPolicy, planner, resolver, sessions, files, AdapterPool, allowDumpOverwrite);
+        var flash = new FlashProgrammingHandler(usb, authPolicy, planner, resolver, sessions, files, AdapterPool, allowDumpOverwrite);
         new CommandRegistryBuilder(authPolicy, resolver, files, planner, devices, sram, flash).Register(Registry);
     }
 

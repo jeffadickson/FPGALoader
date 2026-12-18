@@ -33,7 +33,7 @@ public sealed class Ch347JtagTransport : IBatchedJtagTransport
     public Ch347JtagTransport(IUsbEndpointIo usb, byte epIn = 0x86, byte epOut = 0x06)
     {
         this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
-        if (usb is WinUsbIo) Capabilities = Capabilities with { TransportKind = "winusb-ch347" };
+        Capabilities = Capabilities with { TransportKind = $"{usb.BackendId}-ch347" };
         this.epIn = epIn;
         this.epOut = epOut;
     }
@@ -514,7 +514,7 @@ public sealed class DirtyJtagTransport : IBatchedJtagTransport
     public DirtyJtagTransport(IUsbEndpointIo usb, byte epIn = 0x82, byte epOut = 0x01)
     {
         this.usb = usb ?? throw new ArgumentNullException(nameof(usb));
-        if (usb is WinUsbIo) Capabilities = Capabilities with { TransportKind = "winusb-dirtyjtag" };
+        Capabilities = Capabilities with { TransportKind = $"{usb.BackendId}-dirtyjtag" };
         this.epIn = epIn;
         this.epOut = epOut;
     }

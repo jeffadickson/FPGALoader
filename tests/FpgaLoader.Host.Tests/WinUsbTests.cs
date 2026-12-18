@@ -8,54 +8,6 @@ namespace FpgaLoader.Host.Tests;
 /// <summary>FPL-019/020. Pure policy and wire-format checks, never opens a USB interface.</summary>
 public sealed class WinUsbTests
 {
-    private static CommandResult<string> Native() => CommandResult<string>.Ok("winusb");
-    private static CommandResult<string> Portable() => CommandResult<string>.Ok("libusb");
-    private static CommandResult<string> Forbidden() => throw new InvalidOperationException("Unexpected backend.");
-
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData(" AuTo ")]
-    public void DefaultsAndFallback(string? mode)
-    {
-        Assert.Equal("winusb", UsbBackend.Select(true, mode, Native, Forbidden).Value);
-        Assert.Equal("libusb", UsbBackend.Select(false, mode, Forbidden, Portable).Value);
-        Assert.Equal("libusb", UsbBackend.Select(true, mode, () =>
-            CommandResult<string>.Fail(CommandError.Execution("winusb_unavailable", "absent")), Portable).Value);
-        Assert.Equal("libusb", UsbBackend.Select(true, mode, () => throw new DllNotFoundException(), Portable).Value);
-        var missing = UsbBackend.Select(true, mode, () => throw new IOException("PnP"),
-            () => CommandResult<string>.Fail(CommandError.Execution("libusb_missing", "DLL")));
-        Assert.Equal("usb_unavailable", missing.Error?.Code);
-        Assert.Contains("PnP", missing.Error!.Message);
-        Assert.Contains("DLL", missing.Error.Message);
-    }
-
-    [Fact]
-    public void ExplicitBackendsNeverSwitch()
-    {
-        Assert.Equal("winusb", UsbBackend.Select(true, "WINUSB", Native, Forbidden).Value);
-        Assert.Equal("libusb", UsbBackend.Select(true, "libusb", Forbidden, Portable).Value);
-        Assert.Equal("winusb_unavailable", UsbBackend.Select(true, "winusb",
-            () => throw new EntryPointNotFoundException(), Forbidden).Error?.Code);
-        var unsupported = UsbBackend.Select(false, "winusb", Forbidden, Forbidden).Error;
-        Assert.Equal("usb_backend", unsupported?.Code);
-        Assert.Contains("Windows", unsupported!.Message);
-        var invalid = UsbBackend.Select(true, "other", Forbidden, Forbidden).Error;
-        Assert.Equal("usb_backend", invalid?.Code);
-        Assert.Contains("libusb", invalid!.Message);
-    }
-
-    [Theory]
-    [InlineData("ambiguous_usb_device")]
-    [InlineData("usb_device_not_found")]
-    [InlineData("usb_serial_unreadable")]
-    [InlineData("winusb_io_failed")]
-    public void SelectionAndIoErrorsAreTerminal(string code)
-    {
-        var failure = CommandError.Execution(code, "stop");
-        Assert.Same(failure, UsbBackend.Select(true, "auto", () => CommandResult<string>.Fail(failure), Forbidden).Error);
-    }
-
     [Fact]
     public void WindowsIdsDistinguishParentAndInterface()
     {

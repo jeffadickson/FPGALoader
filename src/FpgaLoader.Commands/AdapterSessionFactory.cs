@@ -18,6 +18,7 @@ namespace FpgaLoader.Commands;
 
 /// <summary>Owns exclusive session lifetimes and opens target transports.</summary>
 internal sealed class AdapterSessionFactory(
+    IUsbBackend backend,
     HostAuthorizationPolicy authPolicy,
     AdapterSessionPool AdapterPool,
     Func<AdapterConnectionOptions, ProgrammerService.SimulatedSessionContext>? simulatedFactory,
@@ -136,7 +137,7 @@ internal sealed class AdapterSessionFactory(
             int iface = cable.DriverKind == "ch347"
                 ? EndpointResolver.ParseCh347Interface(conn.InterfaceChannel ?? cable.DefaultInterface, cable.Id)
                 : EndpointResolver.ParseFtdiInterface(conn.InterfaceChannel ?? cable.DefaultInterface) - 1;
-            var usbRes = UsbDeviceEnumerator.OpenUsbDevice(vid, pid, iface, conn.Serial, conn.BusNumber, conn.DeviceAddress);
+            var usbRes = backend.Open(new(vid, pid, iface, conn.Serial, conn.BusNumber, conn.DeviceAddress));
             transportRes = await usbRes.BindValueTaskAsync<IBatchedJtagTransport>(async usb =>
             {
                 if (cable.DriverKind == "ftdi-mpsse")
