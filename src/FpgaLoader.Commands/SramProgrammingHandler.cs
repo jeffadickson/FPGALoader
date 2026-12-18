@@ -2,6 +2,8 @@ using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Formats;
+using LogForge.StaticLogger;
+using RailwayForge;
 
 namespace FpgaLoader.Commands;
 
@@ -32,10 +34,21 @@ internal sealed class SramProgrammingHandler(
                             target => target.Device is ISramProgrammable,
                             target => CommandError.Validation("sram_not_supported_by_driver",
                                 $"Driver for '{target.Device.Part.Id}' ({target.Device.Qualification}) does not implement SRAM loading yet."))
-                        .BindAsync(target => ((ISramProgrammable)target.Device).LoadSramAsync(
-                            ctx.Payload,
-                            ctx.Image.BitOrder != ImageBitOrder.LsbFirst,
-                            null,
-                            token))
+                        .BindAsync(async target =>
+                        {
+                            using var sramStage = Log.Stage("sram.program",
+                                ("part", target.Device.Part.Id),
+                                ("bytes", (long)ctx.Payload.Length));
+                            return await ((ISramProgrammable)target.Device).LoadSramAsync(
+                                    ctx.Payload,
+                                    ctx.Image.BitOrder != ImageBitOrder.LsbFirst,
+                                    null,
+                                    token)
+                                .TapAsync(receipt => Log.Metric("sram.bytes_loaded", receipt.BytesTransferred, "bytes", ("part", receipt.PartId)))
+                                .WithContextAsync("load SRAM bitstream",
+                                    ErrorMetadata.Of("part", target.Device.Part.Id),
+                                    ErrorMetadata.Of("bytes", ctx.Payload.Length))
+                                .ConfigureAwait(false);
+                        })
                         .AsTask(), ct));
 }

@@ -1,8 +1,13 @@
+using System.Text.Json;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Catalog;
+using FpgaLoader.Cli;
 using FpgaLoader.Commands;
 using FpgaLoader.Tui;
 using LogForge.StaticLogger;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace FpgaLoader.Host.Tests;
 
@@ -254,5 +259,101 @@ public sealed class TuiAndLogForgeTests
             Log.RemoveSink(sinkId);
             ResetStaticLogger();
         }
+    }
+
+    [Fact]
+    public async Task ErrorBreadcrumbs_PropagateAcrossLogForge_ModernCliStderr_AndMcpPayload()
+    {
+        ResetStaticLogger();
+        var captured = new List<StaticLogRecord>();
+        LogForgeTelemetry.ConfigureHost(new LogForgeOptions(StaticLogLevel.Debug));
+        int sinkId = Log.AddFilteredSink(rec => captured.Add(rec), StaticLogLevel.Trace);
+        try
+        {
+            var svc = new ProgrammerService(HostAuthorizationPolicy.InteractiveCli);
+
+            // 1. Trigger a simulated JTAG target resolution failure (--index-chain 9 on a 1-TAP simulated chain)
+            var stdout = new StringWriter();
+            var stderr = new StringWriter();
+            int rc = await ModernCli.RunAsync(
+                ["device", "reset", "--simulate", "--board", "tangprimer20k", "--index-chain", "9"],
+                svc, stdout, stderr);
+
+            Assert.Equal(1, rc);
+            string errText = stderr.ToString();
+            Assert.Contains("[invalid_chain_index]", errText);
+            Assert.Contains("Context:", errText);
+            Assert.Contains("resolve JTAG target device", errText);
+
+            // Verify LogForge captured correlated TraceId + structured context breadcrumb
+            var rejected = Assert.Single(captured, r =>
+                r.Level == StaticLogLevel.Warn &&
+                r.Properties.TryGetValue("code", out var code) &&
+                Equals(code, "invalid_chain_index"));
+            Assert.True(rejected.Properties.TryGetValue("TraceId", out var traceId) && traceId is string s && !string.IsNullOrWhiteSpace(s));
+            Assert.True(rejected.Properties.TryGetValue("context", out var ctxObj) && ctxObj is string ctxStr &&
+                        ctxStr.Contains("resolve JTAG target device", StringComparison.Ordinal));
+
+            // 2. Verify MCP error JSON payload surfaces "context" when breadcrumbs exist
+            var tools = McpServerHost.BuildTools(svc, defaultSimulate: true, defaultBoard: "tangprimer20k");
+            await using var dummyServer = McpServer.Create(new StreamServerTransport(Stream.Null, new MemoryStream()),
+                new() { ServerInfo = new Implementation { Name = "test", Version = "1.0" }, ToolCollection = tools });
+            var resetTool = tools.Single(t => t.ProtocolTool.Name == "reset_device");
+            var ex = await Assert.ThrowsAsync<McpException>(async () =>
+                await resetTool.InvokeAsync(
+                    new RequestContext<CallToolRequestParams>(
+                        dummyServer,
+                        new JsonRpcRequest { Method = "tools/call", Id = new RequestId(1) },
+                        new CallToolRequestParams
+                        {
+                            Name = "reset_device",
+                            Arguments = new Dictionary<string, JsonElement>
+                            {
+                                ["indexChain"] = JsonSerializer.SerializeToElement(9),
+                            },
+                        }),
+                    CancellationToken.None));
+
+            using var doc = JsonDocument.Parse(ex.Message);
+            Assert.Equal("invalid_chain_index", doc.RootElement.GetProperty("code").GetString());
+            Assert.True(doc.RootElement.TryGetProperty("context", out var ctxArr));
+            Assert.Equal(JsonValueKind.Array, ctxArr.ValueKind);
+            Assert.Contains(ctxArr.EnumerateArray().Select(e => e.GetString()),
+                frame => frame is not null && frame.Contains("resolve JTAG target device", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Log.RemoveSink(sinkId);
+            ResetStaticLogger();
+        }
+    }
+
+    [Fact]
+    public async Task LogForgeTelemetry_RedactsConfirmationTokens_AndStaysZeroOverheadWhenDisabled()
+    {
+        ResetStaticLogger();
+        var captured = new List<StaticLogRecord>();
+        LogForgeTelemetry.ConfigureHost(new LogForgeOptions(StaticLogLevel.Debug));
+        int sinkId = Log.AddFilteredSink(rec => captured.Add(rec), StaticLogLevel.Trace);
+        try
+        {
+            Log.Info("Audit OTP check", ("confirmationToken", "TOP_SECRET_TOKEN_12345"));
+            var rec = Assert.Single(captured, r => r.Message == "Audit OTP check");
+            Assert.True(rec.Properties.TryGetValue("confirmationToken", out var redacted));
+            Assert.DoesNotContain("TOP_SECRET_TOKEN_12345", redacted?.ToString() ?? string.Empty);
+        }
+        finally
+        {
+            Log.RemoveSink(sinkId);
+            ResetStaticLogger();
+        }
+
+        // Disabled fast path stays disabled across command execution
+        Assert.False(Log.IsAnyEnabled);
+        var svc = new ProgrammerService(HostAuthorizationPolicy.InteractiveCli);
+        var res = await svc.Registry.ExecuteAsync<DetectRequest, DetectResponse>(
+            "chain.detect", new(new(Simulate: true), IncludeFlash: false), CancellationToken.None);
+        Assert.True(res.IsSuccess);
+        Assert.False(Log.IsAnyEnabled);
     }
 }

@@ -6,6 +6,8 @@ using FpgaLoader.Abstractions.Transports;
 using FpgaLoader.Formats;
 using FpgaLoader.Jtag;
 using FpgaLoader.Memory;
+using LogForge.StaticLogger;
+using RailwayForge;
 using Unit = FpgaLoader.Abstractions.Commands.Unit;
 
 namespace FpgaLoader.Commands;
@@ -22,6 +24,9 @@ internal sealed class DeviceDiscoveryHandler(
         resolver.ResolveEndpointAsync(conn, ct).BindAsync(ep =>
             sessions.ExecuteWithJtagAsync(ep, conn, (session, token) =>
                 JtagChainController.DiscoverChainAsync(session.Transport, token)
+                    .TapAsync(taps => Log.Debug($"Doctor detected {taps.Count} JTAG TAP(s)",
+                        ("adapter", ep.AdapterKey),
+                        ("tapCount", taps.Count)))
                     .MapAsync(taps => new DoctorReport(
                         ep.AdapterKey,
                         session.Transport.Capabilities,
@@ -43,6 +48,9 @@ internal sealed class DeviceDiscoveryHandler(
                         var matched = taps
                             .Select(t => t.IdCode is uint id ? (ep.Catalog.MatchPartByIdCode(id)?.Id ?? $"unknown(0x{id:X8})") : "BYPASS")
                             .ToArray();
+                        Log.Debug($"Detected {taps.Count} JTAG TAP(s)",
+                            ("tapCount", taps.Count),
+                            ("includeFlash", req.IncludeFlash));
 
                         if (!req.IncludeFlash)
                             return CommandResult<DetectResponse>.Ok(new DetectResponse(taps, matched, null));
@@ -76,6 +84,7 @@ internal sealed class DeviceDiscoveryHandler(
             .BindAsync(ep => sessions.ExecuteWithJtagAsync(ep, conn, (session, token) =>
                 AdapterSessionFactory.ResolveTargetDeviceAsync(ep.Catalog, ep.Part, conn, session, token)
                     .BindAsync(target => target.Device.ResetAsync(token))
+                    .WithContextAsync("reset target device")
                     .AsTask(), ct));
 
     internal Task<CommandResult<DeviceInspectResponse>> InspectDeviceAsync(DeviceInspectRequest req, CancellationToken ct)
@@ -106,6 +115,7 @@ internal sealed class DeviceDiscoveryHandler(
                         _ => ValueTask.FromResult(CommandResult<DeviceInspectResponse>.Ok(
                             new DeviceInspectResponse("status", st.Status.IdCode, st.Status.RawStatus, null, st.Status.Summary)))
                     })
+                    .WithContextAsync("inspect target device", ErrorMetadata.Of("aspect", ctx.Aspect))
                     .AsTask(), ct));
     }
 
@@ -137,10 +147,14 @@ internal sealed class DeviceDiscoveryHandler(
             .BindAsync(parsed => req.DryRun
                 ? Task.FromResult(CommandResult<SvfRunReceipt>.Ok(new SvfRunReceipt(0, parsed.Sha, DryRun: true, PlannedOperations: parsed.Plan.Operations.Count)))
                 : resolver.ResolveEndpointAsync(req.Connection, ct).BindAsync(ep =>
-                    sessions.ExecuteWithJtagAsync(ep, req.Connection, (session, token) =>
-                        SvfExecutor.ExecuteAsync(parsed.Plan, session.Transport, token)
+                    sessions.ExecuteWithJtagAsync(ep, req.Connection, async (session, token) =>
+                    {
+                        using var svfStage = Log.Stage("svf.execute", ("operations", parsed.Plan.Operations.Count));
+                        return await SvfExecutor.ExecuteAsync(parsed.Plan, session.Transport, token)
                             .MapAsync(ops => new SvfRunReceipt(ops, parsed.Sha))
-                            .AsTask(), ct)));
+                            .WithContextAsync("execute SVF script", ErrorMetadata.Of("operations", parsed.Plan.Operations.Count))
+                            .ConfigureAwait(false);
+                    }, ct)));
 
     internal Task<CommandResult<Unit>> ProgramOtpAsync(OtpWriteRequest req, CancellationToken ct) =>
         Task.FromResult(authPolicy.Authorize(AuthorizationTier.IrreversibleFuse, "otp.write", req.ConfirmationToken))

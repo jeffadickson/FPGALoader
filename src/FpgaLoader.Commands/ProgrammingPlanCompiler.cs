@@ -2,6 +2,7 @@ using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Formats;
+using LogForge.StaticLogger;
 using RailwayForge;
 
 namespace FpgaLoader.Commands;
@@ -158,6 +159,13 @@ internal sealed class ProgrammingPlanCompiler(EndpointResolver resolver, Program
             })
             .ConfigureAwait(false);
 
-        return CommandResult<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage? Image)>.FromRailwayResult(compiled);
+        return CommandResult<(ProgrammingPlan Plan, ResolvedEndpoint Endpoint, ParsedImage? Image)>
+            .FromRailwayResult(compiled)
+            .Tap(res => Log.Debug($"Compiled plan for {req.Operation}",
+                ("operation", req.Operation),
+                ("profile", res.Plan.Profile),
+                ("bytes", res.Image?.TotalBytes ?? 0L),
+                ("clockHz", (long)res.Endpoint.ClockHz)))
+            .WithContext("compile programming plan", ErrorMetadata.Of("operation", req.Operation));
     }
 }

@@ -278,15 +278,15 @@ public sealed class HardwareCatalog
         foreach (var cable in cables.Values)
         {
             bag.Check(!string.IsNullOrWhiteSpace(cable.Id) && !string.IsNullOrWhiteSpace(cable.DriverKind),
-                () => CommandError.Validation("invalid_cable", $"Cable '{cable.Id}' is missing required fields."));
+                cable.Id, static id => CommandError.Validation("invalid_cable", $"Cable '{id}' is missing required fields."));
             bag.Check(cable.DefaultClockHz <= cable.MaxClockHz && cable.MaxClockHz > 0,
-                () => CommandError.Validation("invalid_cable_clock", $"Cable '{cable.Id}' has invalid clock bounds."));
+                cable.Id, static id => CommandError.Validation("invalid_cable_clock", $"Cable '{id}' has invalid clock bounds."));
         }
 
         foreach (var part in parts.Values)
         {
             bag.Check(!string.IsNullOrWhiteSpace(part.Id) && part.IrWidth is >= 2 and <= 64,
-                () => CommandError.Validation("invalid_part", $"Part '{part.Id}' has invalid IR width {part.IrWidth}."));
+                part, static p => CommandError.Validation("invalid_part", $"Part '{p.Id}' has invalid IR width {p.IrWidth}."));
         }
 
         foreach (var board in boards.Values)
@@ -294,27 +294,27 @@ public sealed class HardwareCatalog
             if (!string.IsNullOrWhiteSpace(board.PartId))
             {
                 bag.Check(parts.ContainsKey(board.PartId),
-                    () => CommandError.Validation("missing_board_part",
-                        $"Board '{board.Id}' references unknown part '{board.PartId}'."));
+                    board, static b => CommandError.Validation("missing_board_part",
+                        $"Board '{b.Id}' references unknown part '{b.PartId}'."));
             }
             if (!string.IsNullOrWhiteSpace(board.CableId))
             {
                 bag.Check(cables.ContainsKey(board.CableId),
-                    () => CommandError.Validation("missing_board_cable",
-                        $"Board '{board.Id}' references unknown cable '{board.CableId}'."));
+                    board, static b => CommandError.Validation("missing_board_cable",
+                        $"Board '{b.Id}' references unknown cable '{b.CableId}'."));
             }
         }
 
         foreach (var quirk in flashQuirks)
         {
             bag.Check(quirk.OverrideSizeBytes is null or > 0,
-                () => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{quirk.VendorName}' has non-positive OverrideSizeBytes."));
+                quirk.VendorName, static v => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{v}' has non-positive OverrideSizeBytes."));
             bag.Check(quirk.PageSizeBytes is null or (>= 16 and <= 65536),
-                () => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{quirk.VendorName}' PageSizeBytes must be between 16 and 65536."));
+                quirk.VendorName, static v => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{v}' PageSizeBytes must be between 16 and 65536."));
             bag.Check(quirk.SectorSizeBytes is null or >= 256,
-                () => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{quirk.VendorName}' SectorSizeBytes must be >= 256."));
+                quirk.VendorName, static v => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{v}' SectorSizeBytes must be >= 256."));
             bag.Check(quirk.OverrideSizeBytes is null || quirk.SectorSizeBytes is null || quirk.OverrideSizeBytes.Value >= quirk.SectorSizeBytes.Value,
-                () => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{quirk.VendorName}' OverrideSizeBytes must be >= SectorSizeBytes."));
+                quirk.VendorName, static v => CommandError.Validation("invalid_flash_quirk", $"Flash quirk '{v}' OverrideSizeBytes must be >= SectorSizeBytes."));
         }
 
         return bag.Build();

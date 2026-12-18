@@ -262,6 +262,8 @@ public static class ModernCli
                 if (res.IsFailure)
                 {
                     await stderr.WriteLineAsync($"[{res.Error!.Code}] ({res.Error.Phase ?? "error"}): {res.Error.Message}").ConfigureAwait(false);
+                    if (res.Error.Context is { Count: > 0 })
+                        await stderr.WriteLineAsync($"Context: {string.Join(" -> ", res.Error.Context)}").ConfigureAwait(false);
                     if (res.Error.OutcomeUnknown && res.Error.Recovery is not null)
                         await stderr.WriteLineAsync($"OutcomeUnknown recovery: {res.Error.Recovery.Guidance}").ConfigureAwait(false);
                     return 1;

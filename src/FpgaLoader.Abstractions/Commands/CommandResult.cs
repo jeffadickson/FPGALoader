@@ -45,6 +45,16 @@ public sealed record CommandResult<T>
     /// <summary>Wraps a <see cref="Result{T, TError}"/> into a serializable <see cref="CommandResult{T}"/>.</summary>
     public static CommandResult<T> FromRailwayResult(Result<T, CommandError> result) => new(result);
 
+    /// <summary>
+    /// Materializes a <see cref="Result{T, TError}"/> carrying a <see cref="ContextualError{TError}"/>
+    /// into a <see cref="CommandResult{T}"/> with preserved context breadcrumbs.
+    /// </summary>
+    /// <param name="result">The contextual result to convert.</param>
+    public static CommandResult<T> FromContextualResult(Result<T, ContextualError<CommandError>> result) =>
+        result.TryGetValue(out T? val, out ContextualError<CommandError> err)
+            ? Ok(val!)
+            : Fail(CommandError.FromContextual(err));
+
     /// <summary>Implicitly converts a <see cref="Result{T, TError}"/> into a <see cref="CommandResult{T}"/>.</summary>
     public static implicit operator CommandResult<T>(Result<T, CommandError> result) => new(result);
 
@@ -141,6 +151,39 @@ public sealed record CommandResult<T>
     /// <summary>Returns the success value or <paramref name="fallbackValue"/> when failed.</summary>
     public T Recover(T fallbackValue) =>
         inner.Recover(fallbackValue);
+
+    /// <summary>
+    /// Attaches a context breadcrumb when this result is a failure; returns <c>this</c> with zero allocation on success.
+    /// </summary>
+    /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+    public CommandResult<T> WithContext(string context) =>
+        inner.TryGetValue(out _, out CommandError? err)
+            ? this
+            : Fail(err!.WithContext(context));
+
+    /// <summary>
+    /// Attaches a context breadcrumb with structured metadata when this result is a failure;
+    /// returns <c>this</c> with zero allocation on success.
+    /// </summary>
+    /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+    /// <param name="metadata">Structured key-value metadata attached to the breadcrumb frame.</param>
+    public CommandResult<T> WithContext(string context, params ReadOnlySpan<ErrorMetadata> metadata) =>
+        inner.TryGetValue(out _, out CommandError? err)
+            ? this
+            : Fail(err!.WithContext(context, metadata));
+
+    /// <summary>
+    /// Lazily attaches a context breadcrumb when this result is a failure; never invokes
+    /// <paramref name="contextFactory"/> on success.
+    /// </summary>
+    /// <param name="contextFactory">Factory producing the breadcrumb message on failure.</param>
+    public CommandResult<T> WithContext(Func<string> contextFactory)
+    {
+        ArgumentNullException.ThrowIfNull(contextFactory);
+        return inner.TryGetValue(out _, out CommandError? err)
+            ? this
+            : Fail(err!.WithContext(contextFactory()));
+    }
 }
 
 /// <summary>
@@ -206,6 +249,37 @@ public static class CommandResultExtensions
         /// <summary>Recovers a fallback value from an awaited failed result.</summary>
         public async Task<T> RecoverAsync(Func<CommandError, T> fallback) =>
             (await task.ConfigureAwait(false)).Recover(fallback);
+
+        /// <summary>Attaches a context breadcrumb if the awaited result failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        public async Task<CommandResult<T>> WithContextAsync(string context) =>
+            (await task.ConfigureAwait(false)).WithContext(context);
+
+        /// <summary>Attaches a context breadcrumb with one metadata entry if the awaited result failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        /// <param name="m1">First structured metadata entry.</param>
+        public async Task<CommandResult<T>> WithContextAsync(string context, ErrorMetadata m1) =>
+            (await task.ConfigureAwait(false)).WithContext(context, m1);
+
+        /// <summary>Attaches a context breadcrumb with two metadata entries if the awaited result failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        /// <param name="m1">First structured metadata entry.</param>
+        /// <param name="m2">Second structured metadata entry.</param>
+        public async Task<CommandResult<T>> WithContextAsync(string context, ErrorMetadata m1, ErrorMetadata m2) =>
+            (await task.ConfigureAwait(false)).WithContext(context, m1, m2);
+
+        /// <summary>Attaches a context breadcrumb with three metadata entries if the awaited result failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        /// <param name="m1">First structured metadata entry.</param>
+        /// <param name="m2">Second structured metadata entry.</param>
+        /// <param name="m3">Third structured metadata entry.</param>
+        public async Task<CommandResult<T>> WithContextAsync(string context, ErrorMetadata m1, ErrorMetadata m2, ErrorMetadata m3) =>
+            (await task.ConfigureAwait(false)).WithContext(context, m1, m2, m3);
+
+        /// <summary>Lazily attaches a context breadcrumb if the awaited result failed.</summary>
+        /// <param name="contextFactory">Factory producing the breadcrumb message on failure.</param>
+        public async Task<CommandResult<T>> WithContextAsync(Func<string> contextFactory) =>
+            (await task.ConfigureAwait(false)).WithContext(contextFactory);
     }
 
     extension<T>(ValueTask<CommandResult<T>> task)
@@ -270,6 +344,37 @@ public static class CommandResultExtensions
         /// <summary>Recovers a fallback value from a failed <see cref="ValueTask{TResult}"/> result.</summary>
         public async ValueTask<T> RecoverAsync(Func<CommandError, T> fallback) =>
             (await task.ConfigureAwait(false)).Recover(fallback);
+
+        /// <summary>Attaches a context breadcrumb if the awaited <see cref="ValueTask{TResult}"/> failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        public async ValueTask<CommandResult<T>> WithContextAsync(string context) =>
+            (await task.ConfigureAwait(false)).WithContext(context);
+
+        /// <summary>Attaches a context breadcrumb with one metadata entry if the awaited <see cref="ValueTask{TResult}"/> failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        /// <param name="m1">First structured metadata entry.</param>
+        public async ValueTask<CommandResult<T>> WithContextAsync(string context, ErrorMetadata m1) =>
+            (await task.ConfigureAwait(false)).WithContext(context, m1);
+
+        /// <summary>Attaches a context breadcrumb with two metadata entries if the awaited <see cref="ValueTask{TResult}"/> failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        /// <param name="m1">First structured metadata entry.</param>
+        /// <param name="m2">Second structured metadata entry.</param>
+        public async ValueTask<CommandResult<T>> WithContextAsync(string context, ErrorMetadata m1, ErrorMetadata m2) =>
+            (await task.ConfigureAwait(false)).WithContext(context, m1, m2);
+
+        /// <summary>Attaches a context breadcrumb with three metadata entries if the awaited <see cref="ValueTask{TResult}"/> failed.</summary>
+        /// <param name="context">Human-readable description of the enclosing operation or stage.</param>
+        /// <param name="m1">First structured metadata entry.</param>
+        /// <param name="m2">Second structured metadata entry.</param>
+        /// <param name="m3">Third structured metadata entry.</param>
+        public async ValueTask<CommandResult<T>> WithContextAsync(string context, ErrorMetadata m1, ErrorMetadata m2, ErrorMetadata m3) =>
+            (await task.ConfigureAwait(false)).WithContext(context, m1, m2, m3);
+
+        /// <summary>Lazily attaches a context breadcrumb if the awaited <see cref="ValueTask{TResult}"/> failed.</summary>
+        /// <param name="contextFactory">Factory producing the breadcrumb message on failure.</param>
+        public async ValueTask<CommandResult<T>> WithContextAsync(Func<string> contextFactory) =>
+            (await task.ConfigureAwait(false)).WithContext(contextFactory);
     }
 }
 
