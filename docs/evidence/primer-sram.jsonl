@@ -1,0 +1,17 @@
+{"event":"session","version":1,"target":"tangprimer20k","adapter":"ft2232","transport":"winusb-mpsse","bitOrder":"lsb-first"}
+{"event":"begin","seq":1,"op":"reset_to_idle"}
+{"event":"complete","seq":1,"ok":true,"error":null}
+{"event":"begin","seq":2,"op":"batch","opCount":3,"totalShiftBits":512,"tdiBytes":66,"tdiSha256":"f692d3f6914a152c669e4c41f3ad29ec5c0c5b3b70f2c3bece5d7d6d111a1060"}
+{"event":"complete","seq":2,"ok":true,"tdoBytes":64,"tdoSha256":"ff4bc7c64d9ae0993600a83642098a77a7c6e691e1e34888347750f3a4f0f45d","error":null}
+{"event":"begin","seq":3,"op":"batch","opCount":14,"totalShiftBits":80,"tdiBytes":18,"tdiSha256":"9da374a9787b8df57a37b0b468a25c27e94f93619cd680b6d8b3070ee8b23f3c"}
+{"event":"complete","seq":3,"ok":true,"tdoBytes":8,"tdoSha256":"fd8c3f8b2671fa1383da4aca4cfb66cdebf7b136dfd188339894377a40708274","error":null}
+{"event":"begin","seq":4,"op":"batch","opCount":20,"totalShiftBits":64,"tdiBytes":18,"tdiSha256":"8bf0508f9e5424b554327c75f254224f2262c2e34231908edc1589e9c7d42517"}
+{"event":"complete","seq":4,"ok":true,"tdoBytes":4,"tdoSha256":"6e5b757b395f9edf7feedc0bcc1b3a5b156f0a090fad40b8499af1b48fa83233","error":null}
+{"event":"begin","seq":5,"op":"batch","opCount":15,"totalShiftBits":56,"tdiBytes":15,"tdiSha256":"2c2b6b745aca055c985a56296de0b68469a7c986473452915b65469d1eb9baba"}
+{"event":"complete","seq":5,"ok":true,"tdoBytes":4,"tdoSha256":"8d71b3faab8201459ad37ef499beb336ba88bdcfa0f51ee6f0a46ec3192d750a","error":null}
+{"event":"begin","seq":6,"op":"batch","opCount":21,"totalShiftBits":7259376,"tdiBytes":907432,"tdiSha256":"2844ab7d1d04a2ae2dc15bde2295e76b843ebb7d64e342430ebffbaa3857a706"}
+{"event":"complete","seq":6,"ok":true,"tdoBytes":0,"tdoSha256":null,"error":null}
+{"event":"begin","seq":7,"op":"batch","opCount":14,"totalShiftBits":80,"tdiBytes":18,"tdiSha256":"9da374a9787b8df57a37b0b468a25c27e94f93619cd680b6d8b3070ee8b23f3c"}
+{"event":"complete","seq":7,"ok":true,"tdoBytes":8,"tdoSha256":"fd8c3f8b2671fa1383da4aca4cfb66cdebf7b136dfd188339894377a40708274","error":null}
+{"event":"begin","seq":8,"op":"batch","opCount":7,"totalShiftBits":40,"tdiBytes":9,"tdiSha256":"d16dcc499d51de3fa3ed6fe46310ef573f5b9fca1ec505cd5c924ba7e78123a1"}
+{"event":"complete","seq":8,"ok":true,"tdoBytes":4,"tdoSha256":"75afa594bdfb2b3380f3e32f198ef4997bd11e452e8456a21dcccd2357b343b3","error":null}

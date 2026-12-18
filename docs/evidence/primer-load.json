@@ -1,0 +1,14 @@
+{
+  "value": {
+    "partId": "gw2a-18c",
+    "idCode": 2075,
+    "bytesTransferred": 907418,
+    "payloadSha256": "ed95ff445d567b52ed7f1b74e6affbeb2386cb5cd8fa61f9e63faf300aa2692d",
+    "statusRegister": 24608,
+    "verified": true,
+    "dryRun": false,
+    "plannedBytes": null,
+    "observedUserCode": 45513
+  },
+  "isSuccess": true
+}

@@ -103,3 +103,26 @@ and reset behavior remain bench questions. Multi-TAP forwarding, other mode
 settings, Xilinx physical SPI tunnels and arbitrary external bridge protocols
 are outside this implementation. No Xilinx bridge protocol or compatible
 bridge image was supplied. A bitstream name alone does not specify framing.
+
+## StateForge SRAM check (FPL-024, 2026-12-18)
+
+The confirmed board in this run was a Tang Primer 20K Dock with PG256
+pinout. The StateForge Nano QFN88 demo shares its IDCODE and is incompatible.
+Use the verified Primer file and [recorded hashes](evidence/primer-sram.md).
+Keep the serial port open with the StateForge BoardTest listener before the
+load. Its deadline is 30 seconds. A running design that already produces
+serial output can invalidate a strict transcript. Stop on a listener failure.
+
+For a transport-only check with exclusive access and a confirmed **single**
+Gowin TAP, the opt-in tool below shifts BYPASS and resets the TAP to idle.
+Do not run it on a mixed chain. It samples the last shifted bit only.
+
+~~~powershell
+if (!(Test-Path -LiteralPath tools -PathType Container)) { throw }
+dotnet run --file tools/PrimerBypass.cs -c Release -- --bypass 'FactoryAIOT Pro'
+~~~
+
+On an unknown outcome, preserve the trace, check JTAG status and UART,
+and reconcile the running design before considering another load. A clear
+DONE can mean SRAM is blank. No automatic retries or boot-image reload.
+This test leaves the demo running in volatile SRAM only.

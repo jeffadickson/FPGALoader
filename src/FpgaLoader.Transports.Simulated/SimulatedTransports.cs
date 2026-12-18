@@ -230,6 +230,12 @@ public sealed class SimulatedTapDevice
     public bool IdCodeActive { get; set; }
     /// <summary>Simulated status register value (e.g., Gowin 0x00006020 or Xilinx DONE bit).</summary>
     public uint StatusRegister { get; set; }
+    /// <summary>Independent fixture value for Gowin USERCODE readback.</summary>
+    public uint UserCode { get; set; }
+    /// <summary>Simulate a target that ignores erase while the old design continues running.</summary>
+    public bool IgnoreSramErase { get; set; }
+    /// <summary>Optional fault injection for the status after a Gowin payload scan.</summary>
+    public uint? StatusAfterSramShift { get; set; }
     /// <summary>Simulated Device DNA (64-bit for test simplicity).</summary>
     public ulong DeviceDna { get; set; } = 0x0123_4567_89AB_CDEFUL;
     /// <summary>True after valid SRAM programming completes.</summary>
@@ -416,6 +422,17 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
             }
             tap.Instruction = ir;
             tap.IdCodeActive = false;
+            if (tap.IrWidth == 8)
+            {
+                if (ir == 0x15) tap.StatusRegister |= 0x80;
+                if (ir == 0x3A) tap.StatusRegister &= ~0x80u;
+                if (ir == 0x05 && (tap.StatusRegister & 0x80) != 0 && !tap.IgnoreSramErase)
+                {
+                    tap.StatusRegister = (tap.StatusRegister & ~0x2000u) | 0x20;
+                    tap.SramConfigured = false;
+                    tap.LastSramPayload = [];
+                }
+            }
         }
         shiftIrCapture.Clear();
         shiftIrCapture.AddRange(reg);
@@ -448,16 +465,18 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
             int tapBitLen = op.BitCount - bypassCount;
             if ((isGowinSram || isXilinxCfgIn) && tapBitLen >= 8 && (tapBitLen & 7) == 0)
             {
-                int regStart = Math.Max(0, reg.Count - op.BitCount) + tapIdx;
+                // The shift register only retains its tail. The full stream is in incoming.
+                int regStart = tapIdx;
                 int byteLen = tapBitLen / 8;
                 byte[] payload = new byte[byteLen];
-                for (int b = 0; b < tapBitLen && regStart + b < reg.Count; b++)
+                for (int b = 0; b < tapBitLen && regStart + b < incoming.Count; b++)
                 {
-                    if (reg[regStart + b] != 0)
+                    if (incoming[regStart + b] != 0)
                         payload[b >> 3] |= (byte)(1 << (b & 7));
                 }
                 tap.LastSramPayload = payload;
                 tap.SramConfigured = true;
+                if (isGowinSram) tap.StatusRegister = tap.StatusAfterSramShift ?? (tap.StatusRegister | 0x2000);
             }
         }
 
@@ -496,6 +515,12 @@ public sealed class SimulatedJtagTransport : IBatchedJtagTransport
                 for (int b = 0; b < 8; b++)
                     dst.Add((byte)((word[i] >> b) & 1));
             }
+            return;
+        }
+
+        if (tap.IrWidth == 8 && tap.Instruction == 0x13)
+        {
+            for (int b = 0; b < 32; b++) dst.Add((byte)((tap.UserCode >> b) & 1));
             return;
         }
 

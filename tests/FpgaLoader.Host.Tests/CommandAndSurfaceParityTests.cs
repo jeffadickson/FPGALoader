@@ -60,6 +60,19 @@ public sealed class CommandAndSurfaceParityTests : IDisposable
     }
 
     [Fact]
+    public async Task GowinImageMarkerReachesTypedLoad()
+    {
+        var path = WriteGowinFs();
+        File.WriteAllText(path, "//UserCode: 0x0000B1C9\n" + File.ReadAllText(path));
+        var service = new ProgrammerService();
+        var load = await service.Registry.ExecuteAsync<SramLoadRequest, SramLoadReceipt>(
+            "sram.load", new(new(BoardId: "tangprimer20k", Simulate: true), path), default);
+        // The independent simulator register defaults to zero. No echo of the requested marker.
+        Assert.Equal("gowin_sram_verify_failed", load.Error?.Code);
+        Assert.True(load.Error!.OutcomeUnknown);
+    }
+
+    [Fact]
     public async Task ModernCli_CompatCli_AndJsonMode_ProduceParityOnSimulatedGowinAndArtix()
     {
         string fsPath = WriteGowinFs();
@@ -73,7 +86,8 @@ public sealed class CommandAndSurfaceParityTests : IDisposable
         Assert.Equal(0, rc1);
         Assert.Contains("gw2a-18c", modernOut.ToString());
         Assert.Contains("2075", modernOut.ToString());
-        Assert.Contains("\"verified\": true", modernOut.ToString(), StringComparison.OrdinalIgnoreCase);
+        // This fixture declares no USERCODE. Successful configuration alone is not image verification.
+        Assert.Contains("\"verified\": false", modernOut.ToString(), StringComparison.OrdinalIgnoreCase);
         Assert.True(File.Exists(tracePath));
 
         var compatOut = new StringWriter();

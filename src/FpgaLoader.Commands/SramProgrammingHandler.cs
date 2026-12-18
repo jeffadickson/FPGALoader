@@ -2,6 +2,7 @@ using FpgaLoader.Abstractions;
 using FpgaLoader.Abstractions.Commands;
 using FpgaLoader.Abstractions.Devices;
 using FpgaLoader.Formats;
+using FpgaLoader.Devices;
 using LogForge.StaticLogger;
 using RailwayForge;
 
@@ -39,11 +40,11 @@ internal sealed class SramProgrammingHandler(
                             using var sramStage = Log.Stage("sram.program",
                                 ("part", target.Device.Part.Id),
                                 ("bytes", (long)ctx.Payload.Length));
-                            return await ((ISramProgrammable)target.Device).LoadSramAsync(
-                                    ctx.Payload,
-                                    ctx.Image.BitOrder != ImageBitOrder.LsbFirst,
-                                    null,
-                                    token)
+                            bool msbFirst = ctx.Image.BitOrder != ImageBitOrder.LsbFirst;
+                            var load = target.Device is GowinDevice gowin
+                                ? gowin.LoadSramAsync(ctx.Payload, msbFirst, null, token, ctx.Image.GowinUserCode)
+                                : ((ISramProgrammable)target.Device).LoadSramAsync(ctx.Payload, msbFirst, null, token);
+                            return await load
                                 .TapAsync(receipt => Log.Metric("sram.bytes_loaded", receipt.BytesTransferred, "bytes", ("part", receipt.PartId)))
                                 .WithContextAsync("load SRAM bitstream",
                                     ErrorMetadata.Of("part", target.Device.Part.Id),

@@ -20,6 +20,6 @@
 
 ## Verification
 
-- Trace requirements in `docs/requirements/fpgaloader.sdoc` (`FPL-001`..`FPL-023`).
+- Trace requirements in `docs/requirements/fpgaloader.sdoc` (`FPL-001`..`FPL-024`).
 - Record qualification status per `(Family, Operation, Transport)` using `QualificationLevel` (`Simulated`, `ModelVerified`, `BenchQualified`, `Experimental`).
 - Keep `TreatWarningsAsErrors` and XML documentation clean on all library assemblies.

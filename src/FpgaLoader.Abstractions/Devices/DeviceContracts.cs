@@ -80,7 +80,7 @@ public sealed record DeviceStatus(
     bool CrcError,
     string Summary);
 
-/// <summary>Receipt returned after a verified volatile SRAM load.</summary>
+/// <summary>Volatile load or preview. Gowin Verified requires the declared USERCODE and a fresh DONE transition.</summary>
 public sealed record SramLoadReceipt(
     string PartId,
     uint? IdCode,
@@ -89,7 +89,11 @@ public sealed record SramLoadReceipt(
     uint? StatusRegister,
     bool Verified,
     bool DryRun = false,
-    long? PlannedBytes = null);
+    long? PlannedBytes = null)
+{
+    /// <summary>Gowin marker read after loading, when the input requested comparison.</summary>
+    public uint? ObservedUserCode { get; init; }
+}
 
 /// <summary>Bridge selection configuration for JTAG-to-SPI/BPI flash access.</summary>
 public sealed record BridgeSelection(

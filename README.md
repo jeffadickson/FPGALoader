@@ -72,6 +72,12 @@ execution evidence. Previews return zero actual counts, separate
 status. Flash `verificationRequested` describes intent. Only `verified`
 reports success. Geometry is nullable for previews and DFU. The SRAM
 ID and status are now nullable. Recompile typed consumers after updating.
+For Gowin SRAM, a successful load without an FS `//UserCode:` declaration
+returns `verified=false`. With a declaration, the device must match it after
+an observed erase and fresh DONE. The receipt includes `observedUserCode`.
+This checks a design marker, which can be reused. The SHA-256 checks the input.
+Neither proves complete memory readback. See [Primer hardware evidence](docs/evidence/primer-sram.md).
+
 Image-free `plan` requests query capabilities only. Pass the file to check
 payload constraints. Simulated DFU is unsupported, including dry runs.
 

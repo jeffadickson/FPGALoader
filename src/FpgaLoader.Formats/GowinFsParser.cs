@@ -21,6 +21,7 @@ public static class GowinFsParser
         int commentLines = 0;
         bool seenData = false;
         uint? embeddedId = null;
+        uint? userCode = null;
 
         int pos = 0;
         int lineNum = 0;
@@ -58,6 +59,19 @@ public static class GowinFsParser
                         }
                     }
                     string commentText = Encoding.ASCII.GetString(trimmed);
+                    var field = commentText.AsSpan(2).Trim();
+                    if (field.StartsWith("UserCode:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var hex = field[9..].Trim();
+                        if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) hex = hex[2..];
+                        if (userCode.HasValue || hex.Length is < 1 or > 8 ||
+                            !uint.TryParse(hex, System.Globalization.NumberStyles.AllowHexSpecifier,
+                                System.Globalization.CultureInfo.InvariantCulture, out uint code))
+                            return CommandResult<ParsedImage>.Fail(CommandError.Validation("invalid_gowin_usercode",
+                                $"Line {lineNum}: expected a single 32-bit hexadecimal UserCode."));
+                        userCode = code;
+                        metadata["usercode"] = $"0x{code:X8}";
+                    }
                     if (commentText.Contains("Part Number", StringComparison.OrdinalIgnoreCase))
                         metadata["comment_part"] = commentText[2..].Trim();
                     continue;
@@ -125,7 +139,7 @@ public static class GowinFsParser
             Segments: segments,
             Metadata: metadata,
             PayloadSha256: ParsedImage.ComputeSha256(segments),
-            Checksum16: crc));
+            Checksum16: crc) { GowinUserCode = userCode });
     }
 
     private static ReadOnlySpan<byte> TrimAsciiWhitespace(ReadOnlySpan<byte> s)

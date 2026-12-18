@@ -88,6 +88,9 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
     private const byte IrNoop = 0x02;
     private const byte IrSramErase = 0x05;
     private const byte IrIdCode = 0x11;
+    private const byte IrUserCode = 0x13;
+    // TN653 Table 2-8. The four low flags are CRC, command, ID and timeout faults.
+    private const uint ConfigurationErrors = 0x0F, MemoryErased = 0x20, Editing = 0x80, Done = 0x2000;
     private const byte IrConfigEnable = 0x15;
     private const byte IrSpiPassthrough = 0x16;
     private const byte IrSramWrite = 0x17;
@@ -123,9 +126,9 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
     public async ValueTask<CommandResult<DeviceStatus>> ReadStatusAsync(CancellationToken cancellationToken)
     {
         var b = new JtagBatchBuilder(transport.CurrentState);
-        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrIdCode);
+        Instruction(b, IrIdCode);
         var idHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, ReadOnlySpan<byte>.Empty, captureTdo: true);
-        DeviceJtagHelpers.AppendIr(b, chain, Part.IrWidth, IrStatus);
+        Instruction(b, IrStatus);
         var stHandle = DeviceJtagHelpers.AppendDr(b, chain, 32, ReadOnlySpan<byte>.Empty, captureTdo: true);
 
         var res = await transport.ExecuteBatchAsync(b.Build(), cancellationToken).ConfigureAwait(false);
@@ -133,7 +136,7 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
 
         uint id = DeviceJtagHelpers.DecodeSelectedDrU32(idHandle, res.Value!, chain);
         uint status = DeviceJtagHelpers.DecodeSelectedDrU32(stHandle, res.Value!, chain);
-        bool done = (status & 0x0000_2000u) != 0;
+        bool done = (status & Done) != 0;
         bool crcErr = (status & 0x0000_0001u) != 0;
         return CommandResult<DeviceStatus>.Ok(new DeviceStatus(
             id, status, done, crcErr, $"Gowin {Part.Id} IDCODE=0x{id:X8} STATUS=0x{status:X8} DONE={done}"));
@@ -177,11 +180,19 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
         LoadSramAsync(bitstreamBytes, isMsbFirst: true, progress, cancellationToken);
 
     /// <inheritdoc />
+    public ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
+        ReadOnlyMemory<byte> bitstreamBytes,
+        bool isMsbFirst,
+        IProgress<ProgrammingProgress>? progress,
+        CancellationToken cancellationToken) =>
+        LoadSramAsync(bitstreamBytes, isMsbFirst, progress, cancellationToken, null);
+
+    /// <summary>Require a fresh configuration and optionally match the image USERCODE (FPL-024).</summary>
     public async ValueTask<CommandResult<SramLoadReceipt>> LoadSramAsync(
         ReadOnlyMemory<byte> bitstreamBytes,
         bool isMsbFirst,
         IProgress<ProgrammingProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, uint? expectedUserCode)
     {
         if (bitstreamBytes.IsEmpty)
             return CommandResult<SramLoadReceipt>.Fail(CommandError.Validation("empty_bitstream", "Gowin SRAM bitstream is empty."));
@@ -202,83 +213,103 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
                 $"Connected IDCODE 0x{preStatus.Value.IdCode:X8} does not match {Part.Id} (0x{Part.IdCode:X8})."));
         }
 
-        // Clean-room Gowin SRAM sequence: CONFIG_ENABLE -> SRAM_ERASE -> NOOP -> CONFIG_DISABLE -> CONFIG_ENABLE -> SRAM_WRITE -> CONFIG_DISABLE -> NOOP -> STATUS
+        // TN653 §§2.2.5–6, 2.2.13–16. Prebuild the large scan before disturbing
+        // the running design. The whole image must share a single Shift-DR.
+        int bits = checked(bitstreamBytes.Length * 8);
         byte[]? reversed = isMsbFirst ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span) : null;
-        ReadOnlySpan<byte> wireSpan = reversed is not null ? reversed : bitstreamBytes.Span;
-        var setup = new JtagBatchBuilder(transport.CurrentState);
-        DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrConfigEnable);
-        DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrSramErase);
-        DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrNoop);
-        setup.Idle(100);
-        DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrConfigDisable);
-        DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrConfigEnable);
-        DeviceJtagHelpers.AppendIr(setup, chain, Part.IrWidth, IrSramWrite);
-        var setupRes = await transport.ExecuteBatchAsync(setup.Build(), cancellationToken).ConfigureAwait(false);
-        if (setupRes.IsFailure)
-        {
-            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_erase_ambiguous",
-                $"Gowin SRAM erase/setup failed: {setupRes.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Re-probe target status and reload SRAM.")));
-        }
+        var stream = new JtagBatchBuilder(TapState.RunTestIdle);
+        Instruction(stream, IrConfigEnable);
+        Instruction(stream, IrSramWrite);
+        DeviceJtagHelpers.AppendDr(stream, chain, bits, reversed is null ? bitstreamBytes.Span : reversed, false);
+        stream.Idle(8);
+        Disable(stream);
+        stream.Idle(128);
+        var payload = stream.Build();
 
-        progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, wireSpan.Length, "Streaming Gowin SRAM payload"));
-        var streamBuilder = new JtagBatchBuilder(transport.CurrentState);
-        DeviceJtagHelpers.AppendDr(streamBuilder, chain, checked(wireSpan.Length * 8), wireSpan, captureTdo: false);
-        DeviceJtagHelpers.AppendIr(streamBuilder, chain, Part.IrWidth, IrConfigDisable);
-        DeviceJtagHelpers.AppendIr(streamBuilder, chain, Part.IrWidth, IrNoop);
-        streamBuilder.Idle(32);
-
-        CommandResult<JtagBatchResult> streamRes;
+        // A capture fences the outgoing USB queue. Sleeping before this fence would
+        // measure host scheduling, not elapsed time after the FPGA received NOOP.
+        var erase = new JtagBatchBuilder(transport.CurrentState);
+        Instruction(erase, IrConfigEnable);
+        Instruction(erase, IrSramErase);
+        Instruction(erase, IrNoop);
+        erase.Idle(1024);
+        var fence = StatusScan(erase);
+        string phase = "erase";
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            streamRes = await transport.ExecuteBatchAsync(streamBuilder.Build(), cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_write_cancelled",
-                "Gowin SRAM write was cancelled after SRAM erase.",
-                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Re-probe target status and reload SRAM.")));
-        }
-        if (streamRes.IsFailure)
-        {
-            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_sram_write_failed",
-                $"Gowin SRAM write failed during transfer: {streamRes.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wireSpan.Length, null, "Re-probe target status and reload SRAM.")));
-        }
+            var started = await transport.ExecuteBatchAsync(erase.Build(), cancellationToken).ConfigureAwait(false);
+            if (started.IsFailure) return Unknown(started.Error!.Message);
+            uint during = DeviceJtagHelpers.DecodeSelectedDrU32(fence, started.Value!, chain);
+            // Additional device settling margin. Require an actual state change below.
+            await Task.Delay(20, cancellationToken).ConfigureAwait(false);
+            var finish = new JtagBatchBuilder(transport.CurrentState);
+            Disable(finish);
+            var check = StatusScan(finish);
+            var finished = await transport.ExecuteBatchAsync(finish.Build(), cancellationToken).ConfigureAwait(false);
+            if (finished.IsFailure) return Unknown(finished.Error!.Message);
+            uint erased = DeviceJtagHelpers.DecodeSelectedDrU32(check, finished.Value!, chain);
+            // Memory Erase set, DONE and Edit clear, no CRC/command/ID/timeout errors.
+            if ((during & Editing) == 0 ||
+                (erased & (Done | Editing | ConfigurationErrors | MemoryErased)) != MemoryErased)
+                return Unknown($"Erase not confirmed (during=0x{during:X8}, after=0x{erased:X8}). Payload withheld.");
 
-        progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, wireSpan.Length, wireSpan.Length, "Verifying Gowin STATUS register"));
-        CommandResult<DeviceStatus> postStatus;
-        try
-        {
-            postStatus = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_post_status_cancelled",
-                "Gowin SRAM payload shifted, but post-load STATUS verification was cancelled.",
-                new RecoveryReport("sram.load", 0, wireSpan.Length, bitstreamBytes.Length, "Re-read status before reloading.")));
-        }
-        if (postStatus.IsFailure)
-        {
-            return CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome("gowin_post_status_failed",
-                $"Gowin SRAM payload shifted, but post-load STATUS read failed: {postStatus.Error!.Message}",
-                new RecoveryReport("sram.load", 0, wireSpan.Length, bitstreamBytes.Length, "Re-read status before reloading.")));
-        }
+            phase = "write";
+            progress?.Report(new ProgrammingProgress(OperationPhase.Writing, 0, bitstreamBytes.Length, "Streaming Gowin SRAM payload"));
+            var sent = await transport.ExecuteBatchAsync(payload, cancellationToken).ConfigureAwait(false);
+            if (sent.IsFailure) return Unknown(sent.Error!.Message);
 
-        bool ok = postStatus.Value!.ConfiguredDone && !postStatus.Value.CrcError;
-        if (!ok)
-        {
-            return CommandResult<SramLoadReceipt>.Fail(CommandError.Execution("gowin_sram_verify_failed",
-                $"Gowin SRAM verification failed: STATUS=0x{postStatus.Value.RawStatus:X8} (DONE={postStatus.Value.ConfiguredDone}, CRC_ERR={postStatus.Value.CrcError})."));
-        }
+            phase = "verify";
+            progress?.Report(new ProgrammingProgress(OperationPhase.Verifying, bitstreamBytes.Length, bitstreamBytes.Length, "Checking Gowin configuration"));
+            var status = await ReadStatusAsync(cancellationToken).ConfigureAwait(false);
+            if (status.IsFailure) return Unknown(status.Error!.Message);
+            var final = status.Value!;
+            if (final.IdCode != preStatus.Value.IdCode ||
+                (final.RawStatus & (Done | Editing | ConfigurationErrors)) != Done)
+                return Unknown($"Unexpected ID=0x{final.IdCode:X8}, STATUS=0x{final.RawStatus:X8}.");
 
-        return CommandResult<SramLoadReceipt>.Ok(new SramLoadReceipt(
-            Part.Id,
-            postStatus.Value.IdCode,
-            bitstreamBytes.Length,
-            DeviceJtagHelpers.Sha256Hex(bitstreamBytes.Span),
-            postStatus.Value.RawStatus,
-            Verified: true));
+            uint? observed = null;
+            if (expectedUserCode is uint expected)
+            {
+                var read = new JtagBatchBuilder(transport.CurrentState);
+                Instruction(read, IrUserCode);
+                var marker = DeviceJtagHelpers.AppendDr(read, chain, 32, [], true);
+                var result = await transport.ExecuteBatchAsync(read.Build(), cancellationToken).ConfigureAwait(false);
+                if (result.IsFailure) return Unknown(result.Error!.Message);
+                observed = DeviceJtagHelpers.DecodeSelectedDrU32(marker, result.Value!, chain);
+                if (observed != expected)
+                    return Unknown($"Expected USERCODE 0x{expected:X8}, read 0x{observed:X8}.");
+            }
+            return CommandResult<SramLoadReceipt>.Ok(new SramLoadReceipt(Part.Id, final.IdCode,
+                bitstreamBytes.Length, DeviceJtagHelpers.Sha256Hex(bitstreamBytes.Span), final.RawStatus,
+                Verified: observed.HasValue) { ObservedUserCode = observed });
+        }
+        catch (OperationCanceledException) { return Unknown("Cancelled after erase dispatch."); }
+        catch (IOException ex) { return Unknown(ex.Message); }
+        catch (TimeoutException ex) { return Unknown(ex.Message); }
+
+        CommandResult<SramLoadReceipt> Unknown(string reason) =>
+            CommandResult<SramLoadReceipt>.Fail(CommandError.UnknownOutcome($"gowin_sram_{phase}_failed",
+                $"Gowin SRAM {phase} failed. {reason}", new RecoveryReport("sram.load", 0, bitstreamBytes.Length,
+                    null, "Inspect IDCODE, status and design behavior before deciding whether to reload SRAM.")));
+    }
+
+    private void Instruction(JtagBatchBuilder batch, byte opcode)
+    {
+        DeviceJtagHelpers.AppendIr(batch, chain, Part.IrWidth, opcode);
+        batch.Idle(8); // TN653 requires at least three Run-Test/Idle clocks after Update-IR.
+    }
+
+    private void Disable(JtagBatchBuilder batch)
+    {
+        Instruction(batch, IrConfigDisable);
+        Instruction(batch, IrNoop);
+    }
+
+    private JtagTdoHandle StatusScan(JtagBatchBuilder batch)
+    {
+        Instruction(batch, IrStatus);
+        return DeviceJtagHelpers.AppendDr(batch, chain, 32, [], true);
     }
 
     /// <inheritdoc />

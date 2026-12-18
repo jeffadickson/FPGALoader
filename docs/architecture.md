@@ -127,3 +127,21 @@ The native drivers use system APIs through .NET interop to avoid shipping
 another USB library. A managed libusb wrapper would still require libusb,
 already available here as the compatibility path. See [verification and
 limitations](evidence/native-usb.md).
+
+### Gowin SRAM (FPL-024)
+
+GowinFsParser preserves the optional 32-bit marker separately from the
+payload. SramProgrammingHandler passes it through the same typed command used
+by CLI, JSON and MCP. GowinDevice prepares the entire scan before erase.
+Following [Gowin TN653-1.06E](https://www.gowinsemi.com/upload/database_doc/44/document/5bfcdb0e45317.pdf)
+sections 2.2.5–6 and 2.2.13–16, IR updates include idle clocks. A status
+capture drains pending output after erase and NOOP. The additional 20 ms
+settling interval is a host margin, with a second device check after
+configuration disable and NOOP. A stale configured device cannot authorize
+streaming. A single DR scan sends the image with one final TMS exit.
+
+MPSSE byte commands carry up to 512 bytes. This bench-derived limit is
+independent of the 16 KiB USB write limit. A USB write can split a command.
+Neither boundary introduces a TAP transition. The adapter can acknowledge
+all bytes despite a shift error, so the driver checks device status and,
+when supplied, the image marker. See [physical results](evidence/primer-sram.md).

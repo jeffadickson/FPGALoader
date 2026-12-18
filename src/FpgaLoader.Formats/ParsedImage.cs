@@ -45,6 +45,9 @@ public sealed record ParsedImage(
     string PayloadSha256,
     ushort? Checksum16 = null)
 {
+    /// <summary>Optional declared Gowin device marker. This is not a digest of the payload.</summary>
+    public uint? GowinUserCode { get; init; }
+
     /// <summary>Total payload bytes across all segments.</summary>
     public long TotalBytes
     {

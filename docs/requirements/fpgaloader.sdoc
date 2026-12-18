@@ -260,3 +260,22 @@ and location, reopen by registry ID without seizing the device, translate
 bulk endpoint direction and number to pipe references and support timed
 control and bulk transfers. Explicit iokit selection shall prohibit substitution.
 <<<
+
+[REQUIREMENT]
+UID: FPL-024
+STATUS: Draft
+TITLE: Gowin volatile configuration and verification on the Sipeed Primer
+STATEMENT: >>>
+The shared SRAM command shall reject malformed or repeated Gowin UserCode
+declarations before opening hardware. The driver shall observe edit mode
+and a completed SRAM erase with DONE clear before transferring a new image.
+It shall deliver the full MSB-first FS payload in one DR scan. FTDI MPSSE
+byte commands shall carry at most 512 data bytes on the Sipeed debugger.
+USB short writes shall stop the scan. Post-dispatch failures and cancellations
+shall report unknown outcome with recovery guidance and no automatic replay.
+Completion shall require unchanged IDCODE, fresh DONE, edit mode clear
+and no CRC, command, ID or timeout faults. A declared 32-bit USERCODE
+shall match device readback or the load shall fail. Without a marker the
+receipt shall remain unverified. Physical demo acceptance shall additionally
+require an independently observed fresh application boot and UART exchange.
+<<<

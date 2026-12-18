@@ -95,11 +95,12 @@ public static class FtdiMpsseCodec
                         int remBits = mainBits % 8;
                         if (fullBytes > 0)
                         {
-                            // Chunk full bytes up to 65536 per MPSSE command
+                            // The Sipeed debugger loses data on long byte commands even
+                            // when USB reports a full write. Keep TMS low between chunks.
                             int bytePos = 0;
                             while (bytePos < fullBytes)
                             {
-                                int chunkBytes = Math.Min(65536, fullBytes - bytePos);
+                                int chunkBytes = Math.Min(512, fullBytes - bytePos);
                                 ushort lenMinus1 = (ushort)(chunkBytes - 1);
                                 cmd.Add(op.CaptureTdo ? CmdBytesOutIn : CmdBytesOut);
                                 cmd.Add((byte)(lenMinus1 & 0xFF));
@@ -250,10 +251,18 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
     public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken cancellationToken)
     {
         var (commands, expectedRx) = FtdiMpsseCodec.EncodeBatch(batch);
-        if (commands.Length > 0)
+        // Bound individual USB writes independently of the MPSSE command size.
+        // At 1 MHz a whole Primer image needs >7 s on the wire, beyond a 5 s write.
+        const int writeLimit = 16 * 1024;
+        for (int offset = 0; offset < commands.Length;)
         {
-            var wr = await usb.BulkWriteAsync(epOut, commands, 5000, cancellationToken).ConfigureAwait(false);
+            var block = commands.AsMemory(offset, Math.Min(writeLimit, commands.Length - offset));
+            var wr = await usb.BulkWriteAsync(epOut, block, 5000, cancellationToken).ConfigureAwait(false);
             if (wr.IsFailure) return CommandResult<JtagBatchResult>.Fail(wr.Error!);
+            if (wr.Value != block.Length)
+                return CommandResult<JtagBatchResult>.Fail(CommandError.Execution("mpsse_short_write",
+                    $"USB accepted {wr.Value} of {block.Length} bytes at command offset {offset}."));
+            offset += block.Length;
         }
 
         List<byte>? collected = null;
