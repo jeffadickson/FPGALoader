@@ -279,3 +279,19 @@ shall match device readback or the load shall fail. Without a marker the
 receipt shall remain unverified. Physical demo acceptance shall additionally
 require an independently observed fresh application boot and UART exchange.
 <<<
+
+[REQUIREMENT]
+UID: FPL-025
+STATUS: Draft
+TITLE: JTAG probes without reliable clock control
+STATEMENT: >>>
+The ftdi-mpsse driver shall recognize the Sipeed JTAG Debugger from
+USB identity without treating all devices sharing 0403:6010 as Sipeed.
+It shall reject explicit TCK ceilings on this adapter before MPSSE
+initialization and reject subsequent frequency changes. With an omitted
+rate it shall permit adapter timing without a divisor command. Offline
+physical FTDI plans shall distinguish a requested ceiling from an unknown
+effective clock. Programmable adapters shall retain FPL-015 rounding
+and shall not report successful clock setup on incomplete USB writes.
+USB throughput shall not be presented as a measured physical frequency.
+<<<

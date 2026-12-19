@@ -22,7 +22,7 @@ if (devices is not [{ Manufacturer: "SIPEED", Product: "JTAG Debugger", MatchedC
 var probe = devices[0];
 Console.WriteLine($"{probe.Backend} {probe.SerialNumber} {probe.BusNumber}/{probe.DeviceAddress}");
 var connection = new AdapterConnectionOptions(CableId: "ft2232", InterfaceChannel: "A", Serial: serial,
-    FrequencyHz: 1_000_000, BusNumber: probe.BusNumber, DeviceAddress: probe.DeviceAddress);
+    BusNumber: probe.BusNumber, DeviceAddress: probe.DeviceAddress);
 var result = await registry.ExecuteAsync<DetectRequest, DetectResponse>("chain.detect", new(connection, IncludeFlash: false), default);
 if (result.IsFailure) throw new InvalidOperationException(result.Error!.Message);
 if (result.Value is not { Taps: [{ IdCode: 0x81b, IsBypass: false }], MatchedParts: ["gw2a-18c"], Flash: null })

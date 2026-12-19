@@ -20,7 +20,7 @@ $d = 'src/FpgaLoader.Cli/bin/Release/net11.0'
 if (!(Test-Path -LiteralPath $d -PathType Container)) { throw 'Build Release first' }
 $cli = Join-Path $d 'fpgaloader.dll'
 dotnet $cli usb scan --json
-dotnet $cli detect --cable ft2232 --ftdi-channel A --freq 1000000 --ftdi-serial 'FactoryAIOT Pro' --json
+dotnet $cli detect --cable ft2232 --ftdi-channel A --ftdi-serial 'FactoryAIOT Pro' --json
 ```
 
 All three detections returned one TAP at index 0, IDCODE 0x0000081B,
@@ -70,7 +70,10 @@ an onboard debugger speaks FTDI MPSSE. Stop if its protocol is unsupported.
 2. Record the commit, backend and library version, probe identity, driver, channel,
    board revision, supply configuration and starting clock. Start with
    `detect` on the verified adapter, using `--board`, `--ftdi-serial`,
-   `--ftdi-channel`, `--freq 1000000` and `--json`. Omit flash probing.
+   `--ftdi-channel` and `--json`. Omit flash probing. The FactoryAIOT Pro
+   debugger ignores tested clock requests. Omit `--freq` only when the target
+   tolerates adapter timing. Use a programmable probe for a strict ceiling.
+   See [clock measurements](evidence/primer-clock.md).
    Confirm one stable TAP across repeats and compare against the actual
    datasheet. This catalog expects ID 0x0000081B masked by 0x0FFFFFFF.
    Stop on ambiguity, unexpected TAP count, unstable reads or driver errors.

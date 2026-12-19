@@ -45,7 +45,16 @@ internal abstract class UnixUsb : IUsbBackend
                 ? CommandError.Validation("usb_device_not_found", "No device matches the serial and location.")
                 : CommandError.Validation("ambiguous_usb_device", "Specify --bus and --dev."));
         // Once selected, a disappearing device or missing entry point must not redirect an open.
-        try { return matches[0].Acquire(); }
+        try
+        {
+            var selected = matches[0];
+            var opened = selected.Acquire();
+            var info = selected.Info;
+            if (opened.IsSuccess && opened.Value is UnixUsbIo endpoint)
+                endpoint.AdapterManagedJtagClock = UsbDiscovery.IsSipeedDebugger(info.VendorId, info.ProductId,
+                    info.Manufacturer, info.Product, info.SerialNumber);
+            return opened;
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or DllNotFoundException or EntryPointNotFoundException)
         {
             return CommandResult<IUsbEndpointIo>.Fail(CommandError.Execution("usb_access", ex.Message));
@@ -75,6 +84,7 @@ internal abstract unsafe class UnixUsbIo : IUsbEndpointIo
     private readonly Lock gate = new();
     private bool disposed;
     public abstract string BackendId { get; }
+    public bool AdapterManagedJtagClock { get; internal set; }
     protected abstract void Close();
     protected abstract CommandResult<int> Control(byte type, byte request, ushort value, ushort index, byte* data, ushort length, int timeout);
     protected abstract CommandResult<int> Bulk(byte endpoint, byte* data, int length, int timeout);

@@ -301,11 +301,14 @@ internal sealed class LibUsbBackend : IUsbBackend
             {
                 if (LibUsbNative.Open(dev, out nint handle) != 0)
                     continue;
-                if (!string.IsNullOrWhiteSpace(serial))
+                bool managed = false;
+                if (!string.IsNullOrWhiteSpace(serial) || (vid == 0x0403 && pid == 0x6010))
                 {
                     LibUsbNative.GetDeviceDescriptor(dev, out var desc);
                     string? devSerial = ReadString(handle, desc.iSerialNumber);
-                    if (!string.Equals(devSerial, serial, StringComparison.Ordinal))
+                    managed = UsbDiscovery.IsSipeedDebugger(vid, pid, ReadString(handle, desc.iManufacturer),
+                        ReadString(handle, desc.iProduct), devSerial);
+                    if (!string.IsNullOrWhiteSpace(serial) && !string.Equals(devSerial, serial, StringComparison.Ordinal))
                     {
                         LibUsbNative.Close(handle);
                         continue;
@@ -322,7 +325,8 @@ internal sealed class LibUsbBackend : IUsbBackend
 
                 nint ownedCtx = ctx;
                 ctx = 0; // transferred to LibUsbEndpointIo
-                return CommandResult<IUsbEndpointIo>.Ok(new LibUsbEndpointIo(ownedCtx, handle, interfaceNumber));
+                return CommandResult<IUsbEndpointIo>.Ok(new LibUsbEndpointIo(ownedCtx, handle, interfaceNumber)
+                    { AdapterManagedJtagClock = managed });
             }
 
             return CommandResult<IUsbEndpointIo>.Fail(CommandError.Execution("usb_open_failed",
@@ -354,6 +358,7 @@ internal sealed class LibUsbBackend : IUsbBackend
 internal sealed class LibUsbEndpointIo : IUsbEndpointIo
 {
     public string BackendId => "libusb";
+    public bool AdapterManagedJtagClock { get; init; }
     private nint ctx;
     private nint handle;
     private readonly int interfaceNumber;

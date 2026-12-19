@@ -14,7 +14,8 @@ if (args is not ["--bypass", "FactoryAIOT Pro"])
 var opened = UsbDeviceEnumerator.OpenUsbDevice(0x0403, 0x6010, 0, args[1]);
 if (opened.IsFailure) throw new IOException(opened.Error!.Message);
 await using var adapter = new FtdiMpsseUsbTransport(opened.Value!);
-var init = await adapter.InitializeAsync(1_000_000, default);
+if (!adapter.AdapterManagedClock) throw new InvalidOperationException("Expected a clock-uncontrolled Sipeed debugger.");
+var init = await adapter.InitializeAsync(null, default);
 if (init.IsFailure) throw new IOException(init.Error!.Message);
 
 async Task<byte[]> Run(JtagBatch batch)
@@ -39,7 +40,9 @@ try
     foreach (uint requested in new uint[] { 1_000_000, 6_000_000 })
     {
         var clock = await adapter.SetClockHzAsync(requested, default);
-        if (clock.IsFailure) throw new IOException(clock.Error!.Message);
+        if (clock.Error?.Code != "jtag_clock_uncontrolled")
+            throw new InvalidOperationException("The debugger must not claim a programmed rate.");
+        Console.WriteLine($"Rejected {requested} Hz. Running BYPASS with adapter timing.");
         foreach (int n in new[] { 64, 512, 1024, 4096, 16384, 65535, 65536, 65537 })
         {
             // A one-bit BYPASS delays TDI by one TCK. The high bit of 0x80
@@ -47,11 +50,12 @@ try
             var data = new byte[n + 1];
             Array.Fill(data, (byte)0x55);
             data[n - 1] = 0x80;
+            var watch = System.Diagnostics.Stopwatch.StartNew();
             var actual = await Run(new JtagBatch([
                 new(JtagOpKind.ShiftBits, TapState.ShiftDr, n * 8, 0, 0, false, false),
                 new(JtagOpKind.ShiftBits, TapState.ShiftDr, 8, n, 0, true, false)
             ], data, 1));
-            Console.WriteLine($"Requested {requested} Hz, {n} bytes, expected AB got {actual[0]:X2}");
+            Console.WriteLine($"{n} bytes, round trip {watch.Elapsed.TotalMilliseconds:F2} ms, expected AB got {actual[0]:X2}");
             if (actual[0] != 0xAB) failures++;
         }
     }

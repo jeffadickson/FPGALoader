@@ -1,0 +1,18 @@
+Rejected 1000000 Hz. Running BYPASS with adapter timing.
+64 bytes, round trip 1.06 ms, expected AB got AB
+512 bytes, round trip 2.40 ms, expected AB got AB
+1024 bytes, round trip 4.52 ms, expected AB got AB
+4096 bytes, round trip 17.27 ms, expected AB got AB
+16384 bytes, round trip 67.94 ms, expected AB got AB
+65535 bytes, round trip 271.10 ms, expected AB got AB
+65536 bytes, round trip 270.68 ms, expected AB got AB
+65537 bytes, round trip 271.88 ms, expected AB got AB
+Rejected 6000000 Hz. Running BYPASS with adapter timing.
+64 bytes, round trip 2.50 ms, expected AB got AB
+512 bytes, round trip 2.86 ms, expected AB got AB
+1024 bytes, round trip 4.49 ms, expected AB got AB
+4096 bytes, round trip 17.41 ms, expected AB got AB
+16384 bytes, round trip 68.01 ms, expected AB got AB
+65535 bytes, round trip 271.03 ms, expected AB got AB
+65536 bytes, round trip 270.24 ms, expected AB got AB
+65537 bytes, round trip 270.23 ms, expected AB got AB

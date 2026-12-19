@@ -27,6 +27,14 @@ The SDK pin is in `global.json`.
 
 ### USB backend selection
 
+**Tang Primer 20K clock limitation.** With the Sipeed JTAG Debugger,
+omit `--freq` to accept the adapter's own timing. An explicit ceiling
+returns `jtag_clock_uncontrolled` because the tested debugger ignored
+clock divisors. For a target with a strict limit, use a programmable probe.
+Physical FTDI plans expose `requestedClockHz` and leave `effectiveClockHz`
+null before acquisition. Recompile typed clients for nullable clock fields.
+See [BYPASS measurements and limitations](docs/evidence/primer-clock.md).
+
 Windows defaults to the system WinUSB API for compatible interfaces. A
 probe with an accessible WinUSB driver and registered interface GUID needs
 no third-party USB DLL. Linux defaults to usbfs and macOS to IOKit.

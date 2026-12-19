@@ -199,16 +199,24 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
             Qualification: QualificationLevel.ModelVerified);
     }
 
-    /// <summary>Resets FTDI interface and enables MPSSE mode (AN_108).</summary>
+    /// <summary>True for a debugger whose physical TCK cannot be selected by this transport.</summary>
+    public bool AdapterManagedClock => usb.AdapterManagedJtagClock;
+
+    private static CommandError UncontrolledClock() => CommandError.Validation("jtag_clock_uncontrolled",
+        "This debugger cannot enforce a JTAG clock ceiling. Omit --freq to accept adapter timing or use a programmable probe.");
+
+    /// <summary>Resets the FTDI interface. Null accepts adapter timing only on an unmanaged TCK source.</summary>
     public async ValueTask<CommandResult<Unit>> InitializeAsync(
-        uint clockHz,
+        uint? clockHz,
         CancellationToken cancellationToken,
         byte lowValue = 0x08,
         byte lowDirection = 0x0B,
         byte? highValue = null,
         byte? highDirection = null)
     {
-        if (clockHz < FtdiMpsseCodec.MinimumClockHz())
+        if (AdapterManagedClock && clockHz.HasValue)
+            return CommandResult<Unit>.Fail(UncontrolledClock());
+        if (!AdapterManagedClock && clockHz.GetValueOrDefault() < FtdiMpsseCodec.MinimumClockHz())
             return CommandResult<Unit>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz."));
         // Reset SIO, purge RX/TX, set latency timer to 1ms, enable MPSSE bitmode (0x02)
         var r1 = await usb.ControlTransferAsync(0x40, 0x00, 0x0000, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
@@ -218,23 +226,31 @@ public sealed class FtdiMpsseUsbTransport : IBatchedJtagTransport
         var r3 = await usb.ControlTransferAsync(0x40, 0x0B, 0x0200, wIndex, Memory<byte>.Empty, 1000, cancellationToken).ConfigureAwait(false);
         if (r3.IsFailure) return CommandResult<Unit>.Fail(r3.Error!);
 
-        var (div, _) = FtdiMpsseCodec.ComputeDivisor(clockHz);
-        byte[] init = FtdiMpsseCodec.BuildInitSequence(div, divideBy5: false, lowValue, lowDirection);
+        // Keep loopback off and set the pins without sending H-series clock opcodes
+        // to implementations that acknowledge them but do not enforce the divisor.
+        byte[] init = clockHz is uint hz
+            ? FtdiMpsseCodec.BuildInitSequence(FtdiMpsseCodec.ComputeDivisor(hz).Divisor, false, lowValue, lowDirection)
+            : [0x85, 0x80, lowValue, lowDirection];
         if (highValue.HasValue && highDirection.HasValue)
             init = [.. init, 0x82, highValue.Value, highDirection.Value];
         var wr = await usb.BulkWriteAsync(epOut, init, 2000, cancellationToken).ConfigureAwait(false);
-        return wr.IsFailure ? CommandResult<Unit>.Fail(wr.Error!) : CommandResult<Unit>.Ok(Unit.Value);
+        if (wr.IsFailure) return CommandResult<Unit>.Fail(wr.Error!);
+        return wr.Value == init.Length ? CommandResult<Unit>.Ok(Unit.Value)
+            : CommandResult<Unit>.Fail(CommandError.Execution("mpsse_short_write", "Incomplete MPSSE initialization."));
     }
 
     /// <inheritdoc />
     public async ValueTask<CommandResult<uint>> SetClockHzAsync(uint requestedHz, CancellationToken cancellationToken)
     {
+        if (AdapterManagedClock) return CommandResult<uint>.Fail(UncontrolledClock());
         if (requestedHz < FtdiMpsseCodec.MinimumClockHz())
             return CommandResult<uint>.Fail(CommandError.Validation("invalid_clock", "MPSSE requires at least 458 Hz."));
         var (div, actual) = FtdiMpsseCodec.ComputeDivisor(requestedHz);
         byte[] cmd = [0x8A, 0x86, (byte)(div & 0xFF), (byte)(div >> 8)];
         var wr = await usb.BulkWriteAsync(epOut, cmd, 2000, cancellationToken).ConfigureAwait(false);
-        return wr.IsFailure ? CommandResult<uint>.Fail(wr.Error!) : CommandResult<uint>.Ok(actual);
+        if (wr.IsFailure) return CommandResult<uint>.Fail(wr.Error!);
+        return wr.Value == cmd.Length ? CommandResult<uint>.Ok(actual)
+            : CommandResult<uint>.Fail(CommandError.Execution("mpsse_short_write", "Incomplete TCK divisor command."));
     }
 
     /// <inheritdoc />

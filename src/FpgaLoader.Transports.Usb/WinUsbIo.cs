@@ -10,6 +10,7 @@ namespace FpgaLoader.Transports.Usb;
 internal sealed unsafe partial class WinUsbIo : IUsbEndpointIo, IDisposable
 {
     public string BackendId => "winusb";
+    public bool AdapterManagedJtagClock { get; internal set; }
     private readonly SafeFileHandle file;
     private nint handle;
     private readonly Lock gate = new();

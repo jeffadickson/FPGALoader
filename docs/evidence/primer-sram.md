@@ -1,5 +1,9 @@
 # FPL-024 — Tang Primer 20K Dock volatile programming, 2026-12-18
 
+Historical commands below used explicit rates that the current Sipeed
+driver rejects. For a new run, follow the [clock guidance](primer-clock.md)
+and omit the `--freq` pair if adapter-controlled timing is acceptable.
+
 Windows x64, .NET SDK 11.0.101, C# Release CLI, native WinUSB, Sipeed
 FactoryAIOT Pro FT2232 channel A, one TAP 0x0000081B. The board is the
 GW2A-LV18PG256C8/I7 Primer identified by StateForge's Dock bench record.

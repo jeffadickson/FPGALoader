@@ -1,0 +1,14 @@
+Requested 50000 Hz, 1024 bytes, 5.04ms expected AB got AB
+Requested 50000 Hz, 4096 bytes, 17.16ms expected AB got AB
+Requested 100000 Hz, 1024 bytes, 4.48ms expected AB got AB
+Requested 100000 Hz, 4096 bytes, 17.13ms expected AB got AB
+Requested 500000 Hz, 1024 bytes, 4.46ms expected AB got AB
+Requested 500000 Hz, 4096 bytes, 17.13ms expected AB got AB
+Requested 1000000 Hz, 1024 bytes, 4.51ms expected AB got AB
+Requested 1000000 Hz, 4096 bytes, 17.07ms expected AB got AB
+Requested 3000000 Hz, 1024 bytes, 4.48ms expected AB got AB
+Requested 3000000 Hz, 4096 bytes, 17.12ms expected AB got AB
+Requested 6000000 Hz, 1024 bytes, 4.52ms expected AB got AB
+Requested 6000000 Hz, 4096 bytes, 17.43ms expected AB got AB
+Requested 100000 Hz, 1024 bytes, 4.51ms expected AB got AB
+Requested 100000 Hz, 4096 bytes, 17.01ms expected AB got AB

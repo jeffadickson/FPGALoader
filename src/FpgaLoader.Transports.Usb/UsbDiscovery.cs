@@ -6,6 +6,14 @@ namespace FpgaLoader.Transports.Usb;
 /// <summary>Offline policy shared by libusb discovery and adapter selection.</summary>
 internal static class UsbDiscovery
 {
+    // FPL-025. The VID/PID alone is shared with programmable FTDI parts.
+    // Match descriptors from the opened device, even when no serial was requested.
+    internal static bool IsSipeedDebugger(ushort vid, ushort pid, string? manufacturer, string? product, string? serial) =>
+        vid == 0x0403 && pid == 0x6010 &&
+        (string.Equals(serial?.Trim(), "FactoryAIOT Pro", StringComparison.OrdinalIgnoreCase) ||
+         (string.Equals(manufacturer?.Trim(), "SIPEED", StringComparison.OrdinalIgnoreCase) &&
+          string.Equals(product?.Trim(), "JTAG Debugger", StringComparison.OrdinalIgnoreCase)));
+
     internal static string? Decode(ReadOnlySpan<byte> buffer, int count)
     {
         if (count <= 0 || count > buffer.Length) return null;
@@ -23,9 +31,7 @@ internal static class UsbDiscovery
     {
         // 0403:6010 is shared by many products. This descriptor pair selects
         // the tested generic channel-A profile, not a specific FPGA board.
-        if (vid == 0x0403 && pid == 0x6010 &&
-            string.Equals(manufacturer?.Trim(), "SIPEED", StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(product?.Trim(), "JTAG Debugger", StringComparison.OrdinalIgnoreCase))
+        if (IsSipeedDebugger(vid, pid, manufacturer, product, null))
             return matches.FirstOrDefault(c => c.Id == "ft2232" && c.DriverKind == "ftdi-mpsse")?.Id;
         return matches.Count == 1 ? matches[0].Id : null;
     }

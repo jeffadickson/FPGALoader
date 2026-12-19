@@ -159,7 +159,8 @@ public static class FpgaTuiRenderer
         rows.Add(c(Bold + Cyan, PadTruncate("Active Target Configuration", w)));
         rows.Add(PadTruncate($"  Board   : {board?.Id ?? "(none)"} — {board?.DisplayName ?? "manual cable/part"} [{board?.Qualification.ToString() ?? "-"}]", w));
         rows.Add(PadTruncate($"  Part    : {part?.Id ?? board?.FpgaPartPackage ?? "(auto-detect)"} | Family: {part?.Family ?? "-"} | IDCODE: {(part is not null ? $"0x{part.IdCode:X8}" : "-")}", w));
-        rows.Add(PadTruncate($"  Cable   : {cable?.Id ?? cableId} ({cable?.DriverKind ?? "-"}) | Clock: {snap.FrequencyHz ?? board?.DefaultClockHz ?? cable?.DefaultClockHz ?? 6000000} Hz", w));
+        string selection = snap.FrequencyHz is uint requested ? $"requested <= {requested} Hz" : "adapter default";
+        rows.Add(PadTruncate($"  Cable   : {cable?.Id ?? cableId} ({cable?.DriverKind ?? "-"}) | Clock: {selection}", w));
         rows.Add(PadTruncate($"  Image   : {(string.IsNullOrWhiteSpace(snap.ImagePath) ? "(none set — press [3] then [e])" : snap.ImagePath)}", w));
         rows.Add(string.Empty);
 
@@ -277,7 +278,9 @@ public static class FpgaTuiRenderer
             rows.Add(c(Bold + Magenta, PadTruncate("Compiled Plan:", w)));
             rows.Add(PadTruncate($"  Operation : {plan.Operation} (Tier: {plan.RequiredTier})", w));
             rows.Add(PadTruncate($"  Adapter   : {plan.AdapterKey}", w));
-            rows.Add(PadTruncate($"  Target    : {plan.Part?.Id ?? plan.Board?.FpgaPartPackage ?? "auto"} @ {plan.EffectiveClockHz} Hz ({plan.Qualification})", w));
+            string clock = plan.EffectiveClockHz is uint hz ? $"{hz} Hz"
+                : plan.RequestedClockHz is uint ceiling ? $"requested <= {ceiling} Hz" : "adapter default, TCK unknown";
+            rows.Add(PadTruncate($"  Target    : {plan.Part?.Id ?? plan.Board?.FpgaPartPackage ?? "auto"} @ {clock} ({plan.Qualification})", w));
             if (plan.PayloadBytes.HasValue)
                 rows.Add(PadTruncate($"  Payload   : {plan.ImageFormatName}, {plan.PayloadBytes} bytes, SHA-256 {plan.PayloadSha256?[..Math.Min(16, plan.PayloadSha256.Length)]}...", w));
         }

@@ -44,7 +44,7 @@ public static class ModernCli
         var boardOpt = new Option<string?>("--board") { Description = "Board profile ID from catalog." };
         var cableOpt = new Option<string?>("--cable") { Description = "Cable ID from catalog." };
         var partOpt = new Option<string?>("--part") { Description = "Explicit FPGA part ID." };
-        var freqOpt = new Option<uint?>("--freq") { Description = "Maximum JTAG/SPI clock frequency in Hz." };
+        var freqOpt = new Option<uint?>("--freq") { Description = "Maximum JTAG/SPI clock in Hz. Omit for adapter timing on Sipeed JTAG Debugger." };
         var vidOpt = new Option<string?>("--vid") { Description = "Override USB Vendor ID (hex 0x... or decimal)." };
         var pidOpt = new Option<string?>("--pid") { Description = "Override USB Product ID (hex 0x... or decimal)." };
         var busOpt = new Option<string?>("--bus") { Description = "USB bus number filter (hex 0x... or decimal)." };

@@ -42,7 +42,7 @@ public sealed record ProgrammingPlan(
     CableDescriptor Cable,
     PartDescriptor? Part,
     BoardDescriptor? Board,
-    uint EffectiveClockHz,
+    uint? EffectiveClockHz,
     string? ImageFormatName,
     long? PayloadBytes,
     string? PayloadSha256,
@@ -54,6 +54,9 @@ public sealed record ProgrammingPlan(
 {
     /// <summary>Family, operation and actual backend used to evaluate support.</summary>
     public string Profile { get; init; } = "";
+
+    /// <summary>Explicit caller ceiling. Physical FTDI clock support is checked only after USB selection.</summary>
+    public uint? RequestedClockHz { get; init; }
 }
 
 /// <summary>Request for <c>catalog.list</c>.</summary>

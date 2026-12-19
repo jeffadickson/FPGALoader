@@ -8,6 +8,9 @@ public interface IUsbEndpointIo : IAsyncDisposable
     /// <summary>Identity of the acquired driver, independent of the selection strategy.</summary>
     string BackendId => "usb";
 
+    /// <summary>True when this adapter owns TCK and cannot enforce a requested divisor.</summary>
+    bool AdapterManagedJtagClock => false;
+
     /// <summary>Executes a USB control transfer (requestType, request, value, index, buffer).</summary>
     ValueTask<CommandResult<int>> ControlTransferAsync(
         byte requestType,

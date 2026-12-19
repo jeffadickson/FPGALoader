@@ -145,3 +145,21 @@ independent of the 16 KiB USB write limit. A USB write can split a command.
 Neither boundary introduces a TAP transition. The adapter can acknowledge
 all bytes despite a shift error, so the driver checks device status and,
 when supplied, the image marker. See [physical results](evidence/primer-sram.md).
+
+### JTAG clock selection (FPL-015 and FPL-025)
+
+The FTDI cable profile covers both clock-programmable bridges and Sipeed
+debuggers which share the same VID/PID. The USB backend attaches
+`AdapterManagedJtagClock` to the acquired endpoint. On 0403:6010, either
+the SIPEED / JTAG Debugger descriptor pair or the FactoryAIOT Pro serial
+selects this policy. Custom USB backends should expose the same capability.
+The default interface value preserves standard FTDI behavior.
+
+ProgrammingPlanCompiler cannot inspect hardware during offline planning.
+For physical ftdi-mpsse, EffectiveClockHz is nullable and RequestedClockHz
+preserves the caller's ceiling. AdapterSessionFactory configures MPSSE once.
+When a Sipeed debugger owns TCK and the user omits FrequencyHz, initialization
+sets up the pins without issuing a divisor. Explicit requests fail before
+pin setup. Runtime rate changes including SVF FREQUENCY fail at the transport.
+An earlier SVF statement may already have executed. No host delay is used
+to simulate a lower peak frequency. See [bench evidence](evidence/primer-clock.md).

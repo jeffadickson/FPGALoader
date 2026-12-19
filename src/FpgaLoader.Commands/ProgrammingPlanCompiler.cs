@@ -148,12 +148,19 @@ internal sealed class ProgrammingPlanCompiler(EndpointResolver resolver, Program
                         backend += "-gw2a-011";
                     string profile = $"{ep.Part?.Family ?? "auto"}/{req.Operation}/{backend}";
                     var qual = backend == "simulated" ? QualificationLevel.Simulated : QualificationLevel.Experimental;
+                    // An offline VID/PID cannot distinguish an FT2232H from an
+                    // emulated interface that accepts but ignores clock commands.
+                    bool pendingClock = ep.Cable.DriverKind == "ftdi-mpsse" && !ep.IsSimulated(req.Connection);
+                    string timing = pendingClock
+                        ? req.Connection.FrequencyHz is uint hz ? $"requested ceiling {hz} Hz, pending adapter check" : "adapter default, TCK unknown"
+                        : $"{ep.ClockHz} Hz";
                     var plan = new ProgrammingPlan(
-                        req.Operation, tier, ep.AdapterKey, ep.Cable, ep.Part, ep.Board, ep.ClockHz,
+                        req.Operation, tier, ep.AdapterKey, ep.Cable, ep.Part, ep.Board, pendingClock ? null : ep.ClockHz,
                         image?.Format.ToString(), image?.TotalBytes, image?.PayloadSha256,
                         req.Operation.StartsWith("flash.", StringComparison.Ordinal) ? req.FlashOffset : null,
                         req.Verify, req.BulkErase, qual,
-                        $"Plan [{req.Operation}] via {ep.Cable.Id} @ {ep.ClockHz} Hz ({qual})") { Profile = profile };
+                        $"Plan [{req.Operation}] via {ep.Cable.Id} @ {timing} ({qual})")
+                        { Profile = profile, RequestedClockHz = req.Connection.FrequencyHz };
                     return new Result<(ProgrammingPlan, ResolvedEndpoint, ParsedImage?), CommandError>((plan, ep, image));
                 });
             })

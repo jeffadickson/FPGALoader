@@ -159,7 +159,7 @@ internal sealed class AdapterSessionFactory(
                     try
                     {
                         var initRes = await mpsse.InitializeAsync(
-                                clockHz, ct,
+                                mpsse.AdapterManagedClock && !conn.FrequencyHz.HasValue ? null : clockHz, ct,
                                 cable.MpsseLowVal ?? 0x08,
                                 cable.MpsseLowDir ?? 0x0B,
                                 cable.MpsseHighVal,
@@ -198,12 +198,16 @@ internal sealed class AdapterSessionFactory(
         StreamWriter? traceWriter = null;
         try
         {
-            var clockRes = await rawTransport.SetClockHzAsync(clockHz, ct).ConfigureAwait(false);
-            if (clockRes.IsFailure)
+            // FTDI initialization already applied the divisor or accepted adapter timing.
+            if (rawTransport is not FtdiMpsseUsbTransport)
             {
-                await rawTransport.DisposeAsync().ConfigureAwait(false);
-                return CommandResult<OpenSession>.Fail(clockRes.Error!
-                    .WithContext("configure JTAG clock", ErrorMetadata.Of("cable", cable.Id), ErrorMetadata.Of("clockHz", (long)clockHz)));
+                var clockRes = await rawTransport.SetClockHzAsync(clockHz, ct).ConfigureAwait(false);
+                if (clockRes.IsFailure)
+                {
+                    await rawTransport.DisposeAsync().ConfigureAwait(false);
+                    return CommandResult<OpenSession>.Fail(clockRes.Error!
+                        .WithContext("configure JTAG clock", ErrorMetadata.Of("cable", cable.Id), ErrorMetadata.Of("clockHz", (long)clockHz)));
+                }
             }
 
             IBatchedJtagTransport finalTransport = rawTransport;

@@ -196,6 +196,10 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
     {
         if (bitstreamBytes.IsEmpty)
             return CommandResult<SramLoadReceipt>.Fail(CommandError.Validation("empty_bitstream", "Gowin SRAM bitstream is empty."));
+        // The batched transport counts bits with a signed Int32. Reject before
+        // touching a caller-provided MemoryManager or starting a JTAG session.
+        if (bitstreamBytes.Length > int.MaxValue / 8)
+            return CommandResult<SramLoadReceipt>.Fail(CommandError.Validation("gowin_scan_size", "SRAM scan exceeds Int32 bits."));
 
         if (chain is not null)
         {
@@ -215,12 +219,12 @@ public sealed class GowinDevice : ISramProgrammable, ISpiBridgeProvider, IIntern
 
         // TN653 §§2.2.5–6, 2.2.13–16. Prebuild the large scan before disturbing
         // the running design. The whole image must share a single Shift-DR.
-        int bits = checked(bitstreamBytes.Length * 8);
-        byte[]? reversed = isMsbFirst ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span) : null;
+        int bits = bitstreamBytes.Length * 8;
+        ReadOnlyMemory<byte> wire = isMsbFirst ? DeviceJtagHelpers.ReverseBitsPerByte(bitstreamBytes.Span) : bitstreamBytes;
         var stream = new JtagBatchBuilder(TapState.RunTestIdle);
         Instruction(stream, IrConfigEnable);
         Instruction(stream, IrSramWrite);
-        DeviceJtagHelpers.AppendDr(stream, chain, bits, reversed is null ? bitstreamBytes.Span : reversed, false);
+        DeviceJtagHelpers.AppendDr(stream, chain, bits, wire.Span, false);
         stream.Idle(8);
         Disable(stream);
         stream.Idle(128);

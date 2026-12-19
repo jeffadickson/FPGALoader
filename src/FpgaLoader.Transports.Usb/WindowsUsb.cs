@@ -135,9 +135,10 @@ internal sealed unsafe partial class WindowsUsb : IUsbBackend
                 var io = opened.Value!;
                 try
                 {
+                    var (manufacturer, product, actual) = io.Identity(vid, pid);
+                    io.AdapterManagedJtagClock = UsbDiscovery.IsSipeedDebugger(vid, pid, manufacturer, product, actual);
                     if (!string.IsNullOrWhiteSpace(serial))
                     {
-                        string? actual = io.Identity(vid, pid).Serial;
                         if (actual is null) return CommandResult<IUsbEndpointIo>.Fail(CommandError.Execution("usb_serial_unreadable", "Cannot verify USB serial."));
                         if (actual != serial) continue;
                     }

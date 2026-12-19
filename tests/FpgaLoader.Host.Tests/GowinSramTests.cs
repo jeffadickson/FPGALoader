@@ -7,6 +7,7 @@ using FpgaLoader.Devices;
 using FpgaLoader.Formats;
 using FpgaLoader.Transports.Simulated;
 using System.Text;
+using System.Threading.Tasks.Sources;
 
 namespace FpgaLoader.Host.Tests;
 
@@ -22,18 +23,103 @@ public sealed class GowinSramTests
         public readonly SimulatedJtagTransport Model = SimulatedJtagTransport.CreateGowinDock();
         public readonly List<JtagBatch> Batches = [];
         public Action<int>? After;
+        public bool MissingEdit;
+        public int SuspendBatch;
+        public bool InspectScheduling;
+        public readonly HostContext Dispatcher = new();
+        public readonly List<ValueTaskSourceOnCompletedFlags> Scheduling = [];
+        public readonly TaskCompletionSource Resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public AdapterCapabilities Capabilities => Model.Capabilities;
         public TapState CurrentState => Model.CurrentState;
         public ValueTask DisposeAsync() => Model.DisposeAsync();
         public ValueTask<CommandResult<uint>> SetClockHzAsync(uint hz, CancellationToken ct) => Model.SetClockHzAsync(hz, ct);
         public ValueTask<CommandResult<Unit>> ResetToIdleAsync(CancellationToken ct) => Model.ResetToIdleAsync(ct);
-        public async ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken ct)
+        public ValueTask<CommandResult<JtagBatchResult>> ExecuteBatchAsync(JtagBatch batch, CancellationToken ct)
+        {
+            if (!InspectScheduling) return RecordAsync(batch, ct);
+            // The model completes inline. Present an incomplete operation to the driver
+            // for each scan, even on a thread with no current synchronization context.
+            var completed = RecordAsync(batch, ct);
+            Assert.True(completed.IsCompletedSuccessfully);
+            // The preceding scan can resume on a pool thread. Exercise an actual
+            // dispatcher at each new await, including those after the erase delay.
+            SynchronizationContext.SetSynchronizationContext(Dispatcher);
+            return new(new DeferredResult<CommandResult<JtagBatchResult>>(completed.Result, Scheduling), 0);
+        }
+
+        private async ValueTask<CommandResult<JtagBatchResult>> RecordAsync(JtagBatch batch, CancellationToken ct)
         {
             Batches.Add(batch);
             var result = await Model.ExecuteBatchAsync(batch, ct);
+            if (MissingEdit && Batches.Count == 2) result.Value!.TdoBuffer[0] &= 0x7f;
+            if (Batches.Count == SuspendBatch) await Resume.Task.ConfigureAwait(false);
             After?.Invoke(Batches.Count);
             return result;
         }
+    }
+
+    internal sealed class DeferredResult<T>(T result, List<ValueTaskSourceOnCompletedFlags> flags)
+        : IValueTaskSource<T>
+    {
+        private ManualResetValueTaskSourceCore<T> source = new() { RunContinuationsAsynchronously = true };
+        public T GetResult(short token) => source.GetResult(token);
+        public ValueTaskSourceStatus GetStatus(short token) => source.GetStatus(token);
+        public void OnCompleted(Action<object?> continuation, object? state, short token, ValueTaskSourceOnCompletedFlags options)
+        {
+            flags.Add(options);
+            source.OnCompleted(continuation, state, token, options);
+            source.SetResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task AllSixScansCanResumeWithoutTheUiScheduler()
+    {
+        await using var recorder = new Recorder { InspectScheduling = true };
+        var result = await Device(recorder).LoadSramAsync(new byte[] { 0x55 }, true, null, default, 0);
+        Assert.True(result.IsSuccess);
+        Assert.Equal(6, recorder.Scheduling.Count);
+        Assert.Equal(0, recorder.Dispatcher.Posts);
+        Assert.All(recorder.Scheduling, flags => Assert.False(flags.HasFlag(ValueTaskSourceOnCompletedFlags.UseSchedulingContext)));
+    }
+
+    private sealed class ProgressLog : IProgress<ProgrammingProgress>
+    {
+        public readonly List<OperationPhase> Phases = [];
+        public Action? Verifying;
+        public void Report(ProgrammingProgress item)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(item.Message));
+            Phases.Add(item.Phase);
+            if (item.Phase == OperationPhase.Verifying) Verifying?.Invoke();
+        }
+    }
+
+    // Model a mapped region too large to describe with a single JTAG bit count.
+    private sealed class Oversized : System.Buffers.MemoryManager<byte>
+    {
+        public Memory<byte> Region => CreateMemory(int.MaxValue / 8 + 1);
+        public Memory<byte> LargestRepresentable => CreateMemory(int.MaxValue / 8);
+        public override Span<byte> GetSpan() => throw new InvalidOperationException("Payload accessed before validation");
+        public override System.Buffers.MemoryHandle Pin(int elementIndex = 0) => throw new NotSupportedException();
+        public override void Unpin() { }
+        protected override void Dispose(bool disposing) { }
+    }
+
+    [Fact]
+    public async Task OversizedScanRejectedBeforePreflight()
+    {
+        using var memory = new Oversized();
+        await using var recorder = new Recorder();
+        var result = await Device(recorder).LoadSramAsync(memory.Region, null, default);
+        Assert.Equal("gowin_scan_size", result.Error?.Code);
+        Assert.Contains("Int32", result.Error!.Message);
+        Assert.Empty(recorder.Batches);
+        // Stop the legal boundary at identity preflight without materializing 256 MiB.
+        recorder.Model.FailOnBatchNumber = 1;
+        var boundary = await Device(recorder).LoadSramAsync(memory.LargestRepresentable, null, default);
+        Assert.Equal("simulated_transport_fault", boundary.Error?.Code);
+        Assert.Single(recorder.Batches);
     }
 
     [Fact]
@@ -41,8 +127,17 @@ public sealed class GowinSramTests
     {
         await using var recorder = new Recorder();
         var input = new byte[] { 0x96, 0x55, 0xAA, 0xFE, 0x81, 0x33 };
-        var result = await Device(recorder).LoadSramAsync(input, false, null, default, 0);
+        var progress = new ProgressLog();
+        var result = await Device(recorder).LoadSramAsync(input, false, progress, default, 0);
         Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(new[] { OperationPhase.Connecting, OperationPhase.Writing, OperationPhase.Verifying }, progress.Phases);
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(input)), result.Value!.PayloadSha256);
+        var write = recorder.Batches[3].Ops.Where(op => op.Kind != JtagOpKind.StateMove).ToList();
+        int data = write.FindIndex(op => op.TargetState == TapState.ShiftDr);
+        Assert.True(data >= 0);
+        Assert.False(write[data].CaptureTdo);
+        Assert.Equal(JtagOpKind.IdleClocks, write[data + 1].Kind);
+        Assert.True(write[data + 1].BitCount >= 3);
         Assert.Equal(input, recorder.Model.Taps[0].LastSramPayload);
         var instructions = new List<byte>();
         foreach (var batch in recorder.Batches)
@@ -60,6 +155,84 @@ public sealed class GowinSramTests
             0x15, 0x17, 0x3A, 0x02, 0x11, 0x41, 0x13 }, instructions);
         Assert.Contains(recorder.Batches[1].Ops, op => op.Kind == JtagOpKind.IdleClocks && op.BitCount >= 1024);
         Assert.Contains(recorder.Batches[3].Ops, op => op.Kind == JtagOpKind.IdleClocks && op.BitCount >= 128);
+    }
+
+    [Fact]
+    public async Task MissingEditBlocksPayloadEvenIfDoneIsLow()
+    {
+        await using var recorder = new Recorder { MissingEdit = true };
+        var result = await Device(recorder).LoadSramAsync(new byte[] { 0x55 }, null, default);
+        Assert.Equal("gowin_sram_erase_failed", result.Error?.Code);
+        Assert.Contains("Payload withheld", result.Error!.Message);
+        Assert.Empty(recorder.Model.Taps[0].LastSramPayload);
+    }
+
+    [Fact]
+    public async Task CancellationAfterPreflightIsKnown()
+    {
+        using var stop = new CancellationTokenSource();
+        await using var recorder = new Recorder { After = _ => stop.Cancel() };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Device(recorder).LoadSramAsync(new byte[] { 0x55 }, null, stop.Token).AsTask());
+        Assert.Single(recorder.Batches);
+    }
+
+    // Count posts rather than blocking a caller thread to probe for deadlock.
+    internal sealed class HostContext : SynchronizationContext
+    {
+        public int Posts;
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref Posts);
+            base.Post(d, state);
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task SuspendedPreflightAndEraseDoNotDependOnHostMessagePump(int suspend)
+    {
+        await using var recorder = new Recorder { SuspendBatch = suspend };
+        var host = new HostContext();
+        var prior = SynchronizationContext.Current;
+        Task<CommandResult<FpgaLoader.Abstractions.Devices.SramLoadReceipt>> pending;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(host);
+            pending = Device(recorder).LoadSramAsync(new byte[] { 0x55 }, null, default).AsTask();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(prior);
+            recorder.Resume.TrySetResult();
+        }
+        Assert.True((await pending).IsSuccess);
+        Assert.Equal(0, host.Posts);
+    }
+
+    [Fact]
+    public async Task VerificationDoesNotCaptureAContextInstalledByTheProgressCallback()
+    {
+        // A callback can install a dispatcher on the worker. Keep the final status
+        // read pending until that worker yields and restores its original context.
+        var host = new HostContext();
+        await using var recorder = new Recorder { SuspendBatch = 5 };
+        var release = new AsyncLocal<bool>(change =>
+        {
+            if (change.ThreadContextChanged && change.PreviousValue && !change.CurrentValue)
+                recorder.Resume.TrySetResult();
+        });
+        var progress = new ProgressLog { Verifying = () =>
+        {
+            release.Value = true;
+            SynchronizationContext.SetSynchronizationContext(host);
+        }};
+        var result = await Device(recorder).LoadSramAsync(new byte[] { 0x55 }, progress, default)
+            .AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(result.IsSuccess);
+        Assert.Equal(0, host.Posts);
     }
 
     [Fact]
@@ -108,6 +281,7 @@ public sealed class GowinSramTests
         transport.Taps[0].StatusAfterSramShift = status;
         var result = await Device(transport).LoadSramAsync(new byte[] { 0x55 }, true, null, default, 0);
         Assert.Equal("gowin_sram_verify_failed", result.Error?.Code);
+        Assert.Contains($"STATUS=0x{status:X8}", result.Error!.Message);
         Assert.True(result.Error!.OutcomeUnknown);
     }
 
@@ -214,7 +388,11 @@ public sealed class GowinSramTests
             Assert.True(result.Value!.Verified);
             Assert.Equal(marker, result.Value.ObservedUserCode);
         }
-        else Assert.Equal("gowin_sram_verify_failed", result.Error?.Code);
+        else
+        {
+            Assert.Equal("gowin_sram_verify_failed", result.Error?.Code);
+            Assert.Contains($"read 0x{marker:X8}", result.Error!.Message);
+        }
     }
 
     [Theory]
@@ -229,6 +407,8 @@ public sealed class GowinSramTests
         transport.FailOnBatchNumber = batch;
         var result = await Device(transport).LoadSramAsync(new byte[] { 0x80 }, true, null, default, 1);
         Assert.True(result.Error?.OutcomeUnknown);
+        Assert.Equal(batch <= 3 ? "gowin_sram_erase_failed" : batch == 4 ? "gowin_sram_write_failed" : "gowin_sram_verify_failed",
+            result.Error!.Code);
         Assert.Equal("sram.load", result.Error!.Recovery?.Operation);
         Assert.False(string.IsNullOrWhiteSpace(result.Error.Recovery!.Guidance));
         Assert.Contains("failed", result.Error.Message);
