@@ -475,3 +475,96 @@ internal sealed class LibUsbEndpointIo : IUsbEndpointIo
         return ValueTask.CompletedTask;
     }
 }
+
+/// <summary>Opens CMSIS-DAP v1 HID report handles backed by native <c>hidapi</c>.</summary>
+public static class HidDeviceEnumerator
+{
+    /// <summary>Opens a HID device by VID/PID and optional serial string.</summary>
+    /// <param name="vid">USB Vendor ID.</param>
+    /// <param name="pid">USB Product ID.</param>
+    /// <param name="serial">Optional serial number filter.</param>
+    /// <param name="packetSize">HID report packet size in bytes (default 64).</param>
+    public static CommandResult<IHidReportIo> OpenHidDevice(ushort vid, ushort pid, string? serial = null, int packetSize = 64)
+    {
+        try
+        {
+            if (HidApiNative.Init() != 0)
+                return CommandResult<IHidReportIo>.Fail(CommandError.Execution("hidapi_init_failed", "hid_init failed."));
+
+            nint handle = HidApiNative.Open(vid, pid, serial);
+            if (handle == 0)
+                return CommandResult<IHidReportIo>.Fail(CommandError.Execution("hid_device_not_found", $"No HID device matching {vid:X4}:{pid:X4} could be opened."));
+
+            return CommandResult<IHidReportIo>.Ok(new HidReportEndpointIo(handle, Math.Clamp(packetSize, 8, 1024)));
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return CommandResult<IHidReportIo>.Fail(CommandError.Execution("hidapi_missing",
+                $"Native hidapi library could not be loaded: {ex.Message}"));
+        }
+    }
+}
+
+internal sealed class HidReportEndpointIo : IHidReportIo
+{
+    private nint handle;
+    private int disposed;
+
+    public int PacketSize { get; }
+
+    public HidReportEndpointIo(nint handle, int packetSize)
+    {
+        this.handle = handle;
+        PacketSize = packetSize;
+    }
+
+    ~HidReportEndpointIo() => ReleaseUnmanaged();
+
+    private void ReleaseUnmanaged()
+    {
+        if (Interlocked.Exchange(ref disposed, 1) != 0)
+            return;
+        nint h = Interlocked.Exchange(ref handle, 0);
+        if (h != 0)
+            HidApiNative.Close(h);
+    }
+
+    public unsafe ValueTask<CommandResult<byte[]>> ExchangeReportAsync(
+        ReadOnlyMemory<byte> outputReport, int timeoutMs, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (Volatile.Read(ref disposed) != 0)
+            return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("hid_disposed", "HID endpoint handle has been disposed.")));
+
+        byte[] tx = new byte[PacketSize + 1];
+        tx[0] = 0x00; // HID Report ID 0
+        outputReport.Span[..Math.Min(outputReport.Length, PacketSize)].CopyTo(tx.AsSpan(1));
+        nint h = Volatile.Read(ref handle);
+        fixed (byte* txPtr = tx)
+        {
+            int wr = HidApiNative.Write(h, txPtr, (nuint)tx.Length);
+            if (wr < 0)
+            {
+                GC.KeepAlive(this);
+                return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("hid_write_failed", $"hid_write failed ({wr}).")));
+            }
+        }
+
+        byte[] rx = new byte[PacketSize];
+        fixed (byte* rxPtr = rx)
+        {
+            int rd = HidApiNative.ReadTimeout(h, rxPtr, (nuint)rx.Length, Math.Max(0, timeoutMs));
+            GC.KeepAlive(this);
+            if (rd <= 0)
+                return ValueTask.FromResult(CommandResult<byte[]>.Fail(CommandError.Execution("hid_read_failed", $"hid_read_timeout returned {rd}.")));
+            return ValueTask.FromResult(CommandResult<byte[]>.Ok(rd == rx.Length ? rx : rx[..rd]));
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        ReleaseUnmanaged();
+        GC.SuppressFinalize(this);
+        return ValueTask.CompletedTask;
+    }
+}

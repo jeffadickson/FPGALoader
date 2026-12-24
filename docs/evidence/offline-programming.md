@@ -81,3 +81,22 @@ try {
 ```
 
 See [the bench handoff](../tang20k.md) for remaining physical validation.
+
+
+---
+
+## Addendum, 2026-12-21 (Drivers, Offline USB Tests, Single-File Publish & CI)
+
+Starting from `fda11a4` (with `RailwayForge` contextual breadcrumbs + `LogForge` structured telemetry):
+
+- **Live Tang Primer 20K Dock bring-up:** Recorded separately in [tang20k-bench-bringup.md](tang20k-bench-bringup.md). Volatile SRAM loading of `udp_18k.fs` (907,418 bytes) verified on hardware in `2534 ms` @ `6 MHz` (`STATUS=0x00002020`, `DONE=True`). Read-only `--gowin-mode-011` flash probe returned `no_spi_flash` (all `0xFF`/`0x00`).
+- **New drivers added (model-verified / experimental):**
+  - `src/FpgaLoader.Devices/XilinxBscanSpiTransport.cs` (`USER1` `0x59A6` `spiOverJtag` tunnel when explicit `--bridge` or `--skip-load-bridge` is provided).
+  - `src/FpgaLoader.Devices/Ecp5Device.cs` (`lattice-ecp5` JTAG IDCODE/status/refresh/SRAM burst).
+  - `src/FpgaLoader.Transports.Usb/UsbBlasterJtagTransport.cs` (Altera USB-Blaster I bit-bang + byte-shift with FTDI header stripping).
+  - `HidDeviceEnumerator` / `HidReportEndpointIo` wired with `CmsisDapJtagTransport` in `AdapterSessionFactory` and `ProgrammingPlanCompiler`.
+  - Support matrix regenerated as UTF-8 without BOM: 13 boards upgraded from `jtag_driver_unavailable`/`sram_not_supported_by_driver` to `Experimental`.
+- **Offline USB & driver tests:** Added `tests/FpgaLoader.Core.Tests/UsbTransportTests.cs` (9 tests covering `FtdiMpsseUsbTransport`, `FtdiMpsseSpiTransport`, `Ch347JtagTransport`, `DirtyJtagTransport`, `CmsisDapJtagTransport` HID/Bulk, `UsbBlasterJtagTransport`, `UsbDfuTransport`, `XilinxBscanSpiTransport`, and `Ecp5Device`).
+- **Single-file publish check:** `dotnet publish src/FpgaLoader.Cli/FpgaLoader.Cli.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true` exited `0` and emitted a `4.44 MB` `fpgaloader.exe`. NativeAOT (`PublishAot=true`) remains a future check.
+- **CI:** Added `.github/workflows/ci.yml` covering Release build, tests, and `tools/SupportMatrix.cs` drift verification on `ubuntu-latest` and `windows-latest`.
+- **Test baseline:** `87` Core (`78` prior + `9` new USB/driver), `39` Host, `17` Property (`143` total; `0` warnings, `0` errors).

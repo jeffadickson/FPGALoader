@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Build solution (Release)
+        run: dotnet build FPGALoader.slnx -c Release
+
+      - name: Run tests (Release)
+        run: dotnet test FPGALoader.slnx -c Release --no-build
+
+      - name: Check support matrix drift
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          dotnet run --file tools/SupportMatrix.cs -c Release > /tmp/support-matrix.md
+          diff -u --strip-trailing-cr docs/support-matrix.md /tmp/support-matrix.md

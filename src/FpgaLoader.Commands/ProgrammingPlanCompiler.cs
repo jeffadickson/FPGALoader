@@ -16,7 +16,7 @@ internal sealed class ProgrammingPlanCompiler(EndpointResolver resolver, Program
         var conn = req.Connection;
         if (req.Operation == "otp.write")
             return CommandError.Validation("otp_unsupported", "No OTP driver is qualified.");
-        if (req.Operation == "device.reset" && ep.Part is { Family: not ("gowin" or "xilinx-7" or "xilinx-usp") })
+        if (req.Operation == "device.reset" && ep.Part is { Family: not ("gowin" or "xilinx-7" or "xilinx-usp" or "lattice-ecp5") })
             return CommandError.Validation("generic_reload_unsupported", "No reset driver for this family.");
         if (req.Operation == "sram.load" && req.SkipReset)
             return CommandError.Validation("skip_reset_unsupported", "SRAM loading requires reset.");
@@ -31,7 +31,8 @@ internal sealed class ProgrammingPlanCompiler(EndpointResolver resolver, Program
                 return CommandError.Validation("bridge_conflict", "Native forwarding cannot use DFU or a bridge image.");
             if (!conn.UseDfu)
             {
-                if (ep.SpiError(conn) is { } unsupported) return unsupported;
+                bool hasExplicitBridge = req.SkipLoadBridge || !string.IsNullOrWhiteSpace(req.BridgePath);
+                if (ep.SpiError(conn, hasExplicitBridge) is { } unsupported) return unsupported;
                 if (!req.SkipLoadBridge && string.IsNullOrWhiteSpace(req.BridgePath) &&
                     !string.IsNullOrWhiteSpace(ep.Part?.DefaultBridgeName))
                     return files.ParseBridge(null, ep.Part.DefaultBridgeName).Error;
@@ -59,7 +60,7 @@ internal sealed class ProgrammingPlanCompiler(EndpointResolver resolver, Program
             return null;
         }
         if (!ep.IsSimulated(conn) && ep.Cable.DriverKind is not
-            ("xvc" or "remote-bitbang" or "ftdi-legacy" or "ftdi-mpsse" or "ch347" or "dirty-jtag"))
+            ("xvc" or "remote-bitbang" or "ftdi-legacy" or "ftdi-mpsse" or "ch347" or "dirty-jtag" or "cmsis-dap" or "usb-blaster"))
             return CommandError.Validation("jtag_driver_unavailable", $"No JTAG session driver for {ep.Cable.Id}.");
         return null;
     }
@@ -110,7 +111,7 @@ internal sealed class ProgrammingPlanCompiler(EndpointResolver resolver, Program
                 ep => CommandError.Validation("no_external_flash", $"Board '{ep.Board!.Id}' declares no external flash."))
             .Ensure(ep => !(req.Operation == "sram.load" && ep.Part is not null &&
                             (!ep.Part.Capabilities.HasFlag(DeviceCapabilities.SramLoad) ||
-                             ep.Part.Family is not ("gowin" or "xilinx-7" or "xilinx-usp"))),
+                             ep.Part.Family is not ("gowin" or "xilinx-7" or "xilinx-usp" or "lattice-ecp5"))),
                 ep => CommandError.Validation("sram_not_supported_by_driver",
                     $"Part '{ep.Part!.Id}' ({ep.Part.Family}) does not support volatile SRAM loading in the current driver set."))
             .BindAsync(async ep =>

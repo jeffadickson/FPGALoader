@@ -42,7 +42,7 @@ basys3 | xc7a35t | digilent | Experimental | Experimental | spi_bridge_unavailab
 blackboard | xc7z007s | ft2232 | Experimental | Experimental | spi_bridge_unavailable | —
 brs-100-gw1nr9 | auto | ft2232 | Experimental | Identify first | Identify first | —
 c10lp-refkit | auto | ft2232 | Experimental | Identify first | Identify first | —
-c5g | auto | usb-blaster | jtag_driver_unavailable | Identify first | Identify first | —
+c5g | auto | usb-blaster | Experimental | Identify first | Identify first | —
 certusnx_versa_evn | auto | ft2232 | Experimental | Identify first | Identify first | —
 certuspronx_evn | auto | ft2232 | Experimental | Identify first | Identify first | —
 certuspronx_versa_evn | auto | ft2232 | Experimental | Identify first | Identify first | —
@@ -50,20 +50,20 @@ cmoda7_15t | xc7a15 | digilent | Experimental | Experimental | spi_bridge_unavai
 cmoda7_35t | xc7a35t | digilent | Experimental | Experimental | spi_bridge_unavailable | —
 cmod_s7 | xc7s25 | digilent | Experimental | Experimental | spi_bridge_unavailable | —
 colorlight | auto | default | Experimental | Identify first | Identify first | —
-colorlight-i5 | auto | cmsisdap | jtag_driver_unavailable | Identify first | Identify first | —
-colorlight-i9 | auto | cmsisdap | jtag_driver_unavailable | Identify first | Identify first | —
+colorlight-i5 | auto | cmsisdap | Experimental | Identify first | Identify first | —
+colorlight-i9 | auto | cmsisdap | Experimental | Identify first | Identify first | —
 colorlight-i9+ | xc7a50t | default | Experimental | Experimental | spi_bridge_unavailable | —
 crosslinknx_evn | auto | ft2232 | Experimental | Identify first | Identify first | —
 cyc1000 | auto | ft2232 | Experimental | Identify first | Identify first | —
 cyc5000 | auto | ft2232 | Experimental | Identify first | Identify first | —
-de0 | auto | usb-blaster | jtag_driver_unavailable | Identify first | Identify first | —
-de0nano | ep4ce22 | usb-blaster | jtag_driver_unavailable | sram_not_supported_by_driver | spi_bridge_unavailable | —
-de0nanoSoc | auto | usb-blasterII | jtag_driver_unavailable | Identify first | Identify first | —
-de10lite | auto | usb-blaster | jtag_driver_unavailable | Identify first | Identify first | —
-de10nano | auto | usb-blasterII | jtag_driver_unavailable | Identify first | Identify first | —
-de1Soc | auto | usb-blasterII | jtag_driver_unavailable | Identify first | Identify first | —
+de0 | auto | usb-blaster | Experimental | Identify first | Identify first | —
+de0nano | ep4ce22 | usb-blaster | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
+de0nanoSoc | auto | usb-blasterII | Experimental | Identify first | Identify first | —
+de10lite | auto | usb-blaster | Experimental | Identify first | Identify first | —
+de10nano | auto | usb-blasterII | Experimental | Identify first | Identify first | —
+de1Soc | auto | usb-blasterII | Experimental | Identify first | Identify first | —
 de23lite | a3cz135 | usb-blasterIII | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
-deca | 10m50da | usb-blasterII | jtag_driver_unavailable | sram_not_supported_by_driver | spi_bridge_unavailable | —
+deca | 10m50da | usb-blasterII | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
 dragonL | xc6slx25t | default | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
 ecp5_evn | auto | ft2232 | Experimental | Identify first | Identify first | —
 ecp5_generic | auto | default | Experimental | Identify first | Identify first | —
@@ -90,9 +90,9 @@ kcu105 | xcku040 | jtag-smt2-nc | Experimental | Experimental | spi_bridge_unava
 kcu116 | xcku5p | jtag-smt2-nc | Experimental | Experimental | spi_bridge_unavailable | —
 kr260 | xck26 | digilent_ft4232 | Experimental | Experimental | spi_bridge_unavailable | —
 kria_k26 | xck26 | ft4232h | Experimental | Experimental | no_external_flash | —
-LD-KONFEKT | lfe5u-12 | default | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
+LD-KONFEKT | lfe5u-12 | default | Experimental | Experimental | spi_bridge_unavailable | —
 LD-KONFEKT-DFU | auto | dfu | jtag_driver_unavailable | Identify first | Identify first | —
-LD-SCHOKO | lfe5u-45 | default | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
+LD-SCHOKO | lfe5u-45 | default | Experimental | Experimental | spi_bridge_unavailable | —
 LD-SCHOKO-DFU | auto | dfu | jtag_driver_unavailable | Identify first | Identify first | —
 licheeTang | auto | anlogicCable | jtag_driver_unavailable | Identify first | Identify first | —
 lilygo-t-fpga | auto | gwu2x | jtag_driver_unavailable | Identify first | Identify first | —
@@ -132,7 +132,7 @@ sp701 | xc7s100 | digilent_ft4232 | Experimental | Experimental | spi_bridge_una
 spartanEdgeAccelBoard | auto | default | Experimental | Identify first | Identify first | —
 spec150 | xc6slx150t | default | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
 spec45 | xc6slx45t | default | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
-step-max10_v1 | 10m02s | usb-blaster | jtag_driver_unavailable | sram_not_supported_by_driver | spi_bridge_unavailable | —
+step-max10_v1 | 10m02s | usb-blaster | Experimental | sram_not_supported_by_driver | spi_bridge_unavailable | —
 step-mxo2_v1.1 | auto | ft232 | Experimental | Identify first | Identify first | —
 step-mxo2_v2 | auto | ft232 | Experimental | Identify first | Identify first | —
 stlv7325 | xc7k325t | ft4232 | Experimental | Experimental | spi_bridge_unavailable | —

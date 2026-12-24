@@ -48,7 +48,7 @@ internal sealed class AdapterSessionFactory(
         CancellationToken ct) =>
         conn.GowinMode011 && (skipLoadBridge || !string.IsNullOrWhiteSpace(bridgePath))
             ? Task.FromResult(CommandResult<T>.Fail(CommandError.Validation("bridge_conflict", "Native forwarding cannot load a bridge image."))) :
-        ep.SpiError(conn) is { } unavailable ? Task.FromResult(CommandResult<T>.Fail(unavailable)) :
+        ep.SpiError(conn, hasExplicitBridge: skipLoadBridge || !string.IsNullOrWhiteSpace(bridgePath)) is { } unavailable ? Task.FromResult(CommandResult<T>.Fail(unavailable)) :
         ExecuteWithJtagAsync(ep, conn, (session, token) =>
             OpenSpiFromSessionAsync(authPolicy, ep.Catalog, ep.Part, conn, bridgePath, skipLoadBridge, session, token)
                 .BindAsync(async spi =>
@@ -143,7 +143,7 @@ internal sealed class AdapterSessionFactory(
                     clockHz)
                 .Map(t => (IBatchedJtagTransport)t);
         }
-        else if (cable.DriverKind is "ftdi-mpsse" or "ch347" or "dirty-jtag")
+        else if (cable.DriverKind is "ftdi-mpsse" or "ch347" or "dirty-jtag" or "usb-blaster")
         {
             ushort vid = conn.VendorId ?? cable.VendorId ?? 0x0403;
             ushort pid = conn.ProductId ?? cable.ProductId ?? 0x6010;
@@ -179,9 +179,30 @@ internal sealed class AdapterSessionFactory(
                     }
                 }
 
-                return CommandResult<IBatchedJtagTransport>.Ok(
-                    cable.DriverKind == "ch347" ? new Ch347JtagTransport(usb) : new DirtyJtagTransport(usb));
+                return CommandResult<IBatchedJtagTransport>.Ok(cable.DriverKind switch
+                {
+                    "ch347" => new Ch347JtagTransport(usb),
+                    "usb-blaster" => new UsbBlasterJtagTransport(usb),
+                    _ => new DirtyJtagTransport(usb),
+                });
             }).ConfigureAwait(false);
+        }
+        else if (cable.DriverKind == "cmsis-dap")
+        {
+            ushort vid = conn.VendorId ?? cable.VendorId ?? 0x0D28;
+            ushort pid = conn.ProductId ?? cable.ProductId ?? 0x0204;
+            var usbRes = backend.Open(new(vid, pid, 0, conn.Serial, conn.BusNumber, conn.DeviceAddress));
+            if (usbRes.IsSuccess)
+            {
+                transportRes = CommandResult<IBatchedJtagTransport>.Ok(new CmsisDapJtagTransport(usbRes.Value!));
+            }
+            else
+            {
+                var hidRes = HidDeviceEnumerator.OpenHidDevice(vid, pid, conn.Serial);
+                transportRes = hidRes.IsSuccess
+                    ? CommandResult<IBatchedJtagTransport>.Ok(new CmsisDapJtagTransport(hidRes.Value!))
+                    : CommandResult<IBatchedJtagTransport>.Fail(hidRes.Error!);
+            }
         }
         else
         {
@@ -305,7 +326,11 @@ internal sealed class AdapterSessionFactory(
                 }
 
                 var provider = session.CreateSpiProvider();
-                if (provider is null && conn.GowinMode011 && !conn.Simulate && targetPart.Id == "gw2a-18c")
+                if (provider is null && !conn.Simulate && targetPart.Family is "xilinx-7" or "xilinx-usp")
+                {
+                    provider = () => new XilinxBscanSpiTransport(session.Transport, chainSelection, targetPart.IrWidth);
+                }
+                else if (provider is null && conn.GowinMode011 && !conn.Simulate && targetPart.Id == "gw2a-18c")
                 {
                     if (taps.Count != 1 || taps[0].IdCode is not uint idCode || (idCode & 0x0FFFFFFF) != 0x81B)
                         return ValueTask.FromResult(CommandResult<(IFpgaDevice Device, JtagChainSelection? Chain)>.Fail(

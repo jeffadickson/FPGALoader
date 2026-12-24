@@ -710,6 +710,7 @@ public static class DeviceFactory
         {
             "gowin" => new GowinDevice(part, transport, chain, attachedSpiProvider),
             "xilinx-7" or "xilinx-usp" => new XilinxDevice(part, transport, chain, attachedSpiProvider),
+            "lattice-ecp5" => new Ecp5Device(part, transport, chain),
             _ => new GenericFpgaDevice(part, transport, chain),
         };
 }

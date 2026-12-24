@@ -16,11 +16,15 @@ internal sealed record ResolvedEndpoint(
     internal bool IsSimulated(AdapterConnectionOptions connection) =>
         connection.Simulate || Cable.DriverKind == "simulated";
 
-    internal CommandError? SpiError(AdapterConnectionOptions connection) =>
+    internal CommandError? SpiError(AdapterConnectionOptions connection, bool hasExplicitBridge = false) =>
         connection.UseDfu
             ? CommandError.Validation("dfu_operation_unsupported", "DFU supports only flash.write.")
             : connection.GowinMode011 && !IsSimulated(connection) &&
               Cable.DriverKind == "ftdi-mpsse" && Part is { Id: "gw2a-18c", Family: "gowin", IrWidth: 8, IdCode: 0x81B, IdCodeMask: 0x0FFFFFFF }
+                ? null
+            : !IsSimulated(connection) && hasExplicitBridge &&
+              Part is { Family: "xilinx-7" or "xilinx-usp" } &&
+              Cable.DriverKind is "ftdi-mpsse" or "ftdi-legacy" or "ch347" or "dirty-jtag" or "cmsis-dap" or "usb-blaster" or "xvc" or "remote-bitbang"
                 ? null
             : !IsSimulated(connection)
                 ? CommandError.Validation("spi_bridge_unavailable",
